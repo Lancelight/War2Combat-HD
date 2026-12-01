@@ -16,7 +16,7 @@ gate s_gate l_gate x_gate stone vcircle x_vcir dwall s_dwall l_dwall x_dwall
 fbldwall ibldwall sbldwall fwalunit iwalunit swalunit'''.split())
 
 
-def build(classic, atlas, output):
+def build(classic, output):
     assets = []
     for faction in ('human', 'orc', 'monster', 'other'):
         for sprite in sorted((classic / 'art/unit' / faction).glob('*.grp')):
@@ -33,4 +33,8 @@ def build(classic, atlas, output):
 
 
 if __name__ == '__main__':
-    build(*map(Path, sys.argv[1:]))
+    # Older callers supplied an atlas directory between the two paths.
+    paths = sys.argv[1:]
+    if len(paths) not in (2, 3):
+        sys.exit("usage: pack_direct.py CLASSIC [ATLAS] OUTPUT")
+    build(Path(paths[0]), Path(paths[-1]))

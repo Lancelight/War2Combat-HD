@@ -1,7 +1,7 @@
 """Stage portable GPU blocks in the same order as the frame catalogs."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import json,shutil,sys
+import shutil,sys
 from PIL import Image
 source,dest=map(Path,sys.argv[1:]);dest.mkdir(exist_ok=True,parents=True)
 def convert(job):

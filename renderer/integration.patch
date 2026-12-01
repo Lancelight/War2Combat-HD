@@ -7,7 +7,7 @@ index 7889b8e..39a965a 100644
  LIBS      = -lgdi32 -lwinmm -lpsapi -ldbghelp -lole32
  
 -FILES = src/IDirect3D/IDirect3D.c \
-+FILES = src/sprite_modes.c src/graphics_menu.c src/world.c src/output.c src/footman.c src/IDirect3D/IDirect3D.c \
++FILES = src/sprite_modes.c src/graphics_menu.c src/world.c src/output.c src/human_sidebar_and_footmen.c src/IDirect3D/IDirect3D.c \
          src/IDirect3D/IDirect3D2.c \
          src/IDirect3D/IDirect3D3.c \
          src/IDirect3D/IDirect3D7.c \

@@ -310,6 +310,6 @@ def main():
         from pack_sprite_modes import build
         build(a.classic, out, out)
         from pack_direct import build as build_unit_bindings
-        build_unit_bindings(a.classic, out, out)
+        build_unit_bindings(a.classic, out)
 
 if __name__=='__main__':main()
