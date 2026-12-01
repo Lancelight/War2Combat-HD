@@ -8,14 +8,11 @@ This graphics mod adds Classic and Remastered modes to the Game Menu in Warcraft
 
 ## Install on Windows
 
-1. Download the attached War2Combat HD zip from [Releases](https://github.com/Lancelight/War2Combat-HD/releases/latest) and extract it into a temporary folder. The GitHub source download is for developers. Only the contents of the extracted `Game` folder go in your game installation.
-2. Close the game and make a backup of your entire `C:\War2Combat` folder before copying any files. Start with a working Combat installation with its original executable, libraries, widescreen data and game archives. The tested `Warcraft II BNE.exe` has SHA256 `9755a489e2c6b90ab1b88e799d5d332a9949b4e4f34c9639abcfe1529af7981c`. The mod uses native sprite hooks specific to this executable.
-3. Check your existing patch in PowerShell with `(Get-FileHash 'C:\War2Combat\War2Patch.mpq').Hash`. The tested stock patch has SHA256 `453e98aa3fb3629458845399f4b7daeca6999630335ae740d8fe4d9418cdc94b`. If your patch differs, use a clean Combat copy for this test. The supplied patch replaces the archive and contains the two Game Menu resources. Developers merging a custom patch can use `tools/build_art_menu.py` on a copy.
-4. Copy everything **inside** the extracted `Game` folder into `C:\War2Combat`. Merge folders and allow replacement of the supplied files. Check that `WorldHD`, `FootmanHD` and `Graphics` are beside `Warcraft II BNE.exe`. The game needs write access to `Graphics` to remember your choice.
-5. For the supplied cursors, check for `C:\War2Combat\plugin\HardwareCursor.w2p`. If it is disabled, copy your existing `plugin\disabled\HardwareCursor.w2p` into `plugin`. The release supplies the changed cursor images and size setting.
-6. Launch `C:\War2Combat\Warcraft II BNE.exe` from its folder. Enter a match and open **Menu**. Choose **Classic** or **Remastered**, then return to the map. On a fresh install the initial choice is Remastered. Select Classic once, verify the units and terrain change, then switch back. Classic creates `Graphics\Classic.selected` and Remastered removes it. If the mode controls are missing, check that the replacement `War2Patch.mpq` is next to the executable you launched.
+1. Close Combat. Download the playable zip from [the latest release](https://github.com/Lancelight/War2Combat-HD/releases/latest), then right click the zip and choose **Extract All**.
+2. Open the extracted folder and double click **install_remaster.bat**. Press **Enter** for `C:\War2Combat`, or type the folder containing your `Warcraft II BNE.exe`.
+3. When the installer says **Ready**, launch **Warcraft II BNE.exe** from that Combat folder. During a match, open **Menu** to switch between **Classic** and **Remastered**.
 
-The runtime payload contains the modified DirectDraw renderer, its display settings, the two menu resources in a patch archive, the sprite and interface assets, shaders and cursors. Combat supplies its existing files including `War2Dat.mpq`, `INSTALL.EXE`, `storm.dll`, `Smackw32.dll`, `w2local.dll`, its plugin loader and `Data` directory. Keep those installed. No separate developer tools are needed to play. To uninstall, restore your backed up installation. Preserve any saves you made after taking the backup.
+The installer checks the game executable and the extracted files, backs up files it replaces, and enables Combat’s existing cursor plugin if available. It also recognizes an existing installation of this mod. If it detects a custom menu patch, it asks you to use a clean Combat installation.
 
 ## Build the renderer
 
