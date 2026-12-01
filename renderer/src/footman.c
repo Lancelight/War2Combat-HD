@@ -1,4 +1,4 @@
-/* Optional display pass for the Warcraft II Combat footman test. */
+/* Draw the human HUD and provide footman sprites when native unit commands are unavailable. */
 #include <windows.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -173,8 +173,6 @@ void footman_update_scene(const unsigned char *screen,int pitch,int scan_footmen
     glTexSubImage2D(GL_TEXTURE_2D,0,0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,mapping);
     glActiveTexture(GL_TEXTURE0);
 }
-
-void footman_update(const unsigned char *screen,int pitch){footman_update_scene(screen,pitch,1);}
 
 void footman_present(HWND hwnd)
 {
