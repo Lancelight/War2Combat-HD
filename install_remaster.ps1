@@ -12,6 +12,9 @@ try {
         if (!$GameFolder) { $GameFolder = 'C:\War2Combat' }
     }
     $target = (Get-Item -LiteralPath ($GameFolder.Trim().Trim('"'))).FullName
+    $first = $false
+    $sessionLock = [Threading.Mutex]::new($false, 'Local\War2Combat-HD-Setup', [ref]$first)
+    if (!$first) { throw 'Another Remaster setup is running. Wait for it to finish and try again.' }
     $exe = Join-Path $target 'Warcraft II BNE.exe'
     if (!(Test-Path -LiteralPath $exe -PathType Leaf)) {
         throw "Choose the Combat folder that contains Warcraft II BNE.exe. Checked $target"
@@ -41,19 +44,28 @@ try {
                 throw 'Your installation has a custom War2Patch.mpq. Choose a clean Combat installation to preserve that patch.'
             }
         }
-        $changes += [pscustomobject]@{ Name=$name; From=$from; To=$to; Exists=$exists }
+        $changes += [pscustomobject]@{ Name=$name; From=$from; To=$to; Exists=$exists; Hash=$hash; OriginalHash=$(if ($exists) { $installed }) }
     }
     $cursor = 'plugin/HardwareCursor.w2p'
     $disabled = Join-Path $target 'plugin/disabled/HardwareCursor.w2p'
     if (![IO.File]::Exists((Join-Path $target $cursor))) {
         if ([IO.File]::Exists($disabled)) {
-            $changes += [pscustomobject]@{ Name=$cursor; From=$disabled; To=(Join-Path $target $cursor); Exists=$false }
+            $changes += [pscustomobject]@{ Name=$cursor; From=$disabled; To=(Join-Path $target $cursor); Exists=$false; Hash=(Get-FileHash -LiteralPath $disabled).Hash; OriginalHash=$null }
         } else { Write-Warning 'The Combat hardware cursor plugin is missing. Custom cursors will be unavailable.' }
     }
-    [void][IO.Directory]::CreateDirectory((Join-Path $target 'Graphics'))
-    if ($changes.Count) {
+    $directories = @('Graphics') + @($changes | ForEach-Object {
+        $dir = [IO.Path]::GetDirectoryName($_.Name)
+        while ($dir) {
+            $dir.Replace('\','/')
+            $dir = [IO.Path]::GetDirectoryName($dir)
+        }
+    })
+    $created = @($directories | Sort-Object -Unique | Where-Object { ![IO.Directory]::Exists((Join-Path $target $_)) })
+    if ($changes.Count -or $created.Count) {
         $backup = Join-Path $target ('Remaster backups\' + [guid]::NewGuid().ToString())
         [void][IO.Directory]::CreateDirectory($backup)
+        $pending = Join-Path $backup 'install.pending'
+        [IO.File]::WriteAllText($pending, '1')
         foreach ($c in $changes) {
             if ($c.Exists) {
                 $copy = Join-Path $backup $c.Name
@@ -63,6 +75,7 @@ try {
         }
         $applied = [Collections.ArrayList]::new()
         try {
+            [void][IO.Directory]::CreateDirectory((Join-Path $target 'Graphics'))
             foreach ($c in $changes) {
                 [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($c.To))
                 $temp = Join-Path ([IO.Path]::GetDirectoryName($c.To)) ([guid]::NewGuid().ToString()+'.tmp')
@@ -73,6 +86,12 @@ try {
                     [void]$applied.Add($c)
                 } finally { [IO.File]::Delete($temp) }
             }
+            $receipt = @{
+                Files = @($changes | Select-Object Name,Exists,Hash,OriginalHash)
+                Directories = $created
+            }
+            [IO.File]::WriteAllText($pending, (ConvertTo-Json -InputObject $receipt -Depth 4))
+            [IO.File]::Move($pending, (Join-Path $backup 'installed.json'))
         } catch {
             $failure = $_
             $applied.Reverse()
@@ -89,4 +108,6 @@ try {
 } catch {
     Write-Host "Installation stopped. $($_.Exception.Message)" -ForegroundColor Red
     exit 1
+} finally {
+    if ($sessionLock) { $sessionLock.Dispose() }
 }
