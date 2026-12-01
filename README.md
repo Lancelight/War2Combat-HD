@@ -1,6 +1,10 @@
 # War2Combat HD
 
-This graphics mod adds Classic and Remastered modes to the Game Menu in Warcraft II Combat. The tested profile uses an 832 by 480 game surface, OpenGL output at 3840 by 2160 and a 40 FPS rendering cap.
+This graphics mod adds Classic and Remastered modes to the Game Menu in Warcraft II Combat. The default profile renders an 832 by 480 game surface at 3840 by 2160 through OpenGL. Rendering is uncapped with `maxfps=0` and `vsync=false`.
+
+![Remastered orc settlement on a winter map, with peons between the fortress and pig farms](screenshots/orc-base.webp)
+
+![Human expedition beside a snowbound forest and coastline in Remastered mode](screenshots/human-expedition.webp)
 
 ## Install on Windows
 
