@@ -1,0 +1,363 @@
+/*
+	The following code is licensed under the MIT license: https://gist.github.com/TheRealMJP/bc503b0b87b643d3505d41eab8b332ae
+	Ported from code: https://gist.github.com/TheRealMJP/c83b8c0f46b63f3a88a5986f4fa982b1
+	Samples a texture with Catmull-Rom filtering, using 9 texture fetches instead of 16.
+	See http://vec3.ca/bicubic-filtering-in-fewer-taps/ for more details
+	ATENTION: This code only work using LINEAR filter sampling set on Retroarch!
+    Modified to use 5 texture fetches
+*/
+
+#if defined(VERTEX)
+
+#if __VERSION__ >= 130
+#define COMPAT_VARYING out
+#define COMPAT_ATTRIBUTE in
+#define COMPAT_TEXTURE texture
+#else
+#define COMPAT_VARYING varying
+#define COMPAT_ATTRIBUTE attribute
+#define COMPAT_TEXTURE texture2D
+#endif
+
+#ifdef GL_ES
+#define COMPAT_PRECISION mediump
+precision COMPAT_PRECISION float;
+#else
+#define COMPAT_PRECISION
+#endif
+
+COMPAT_ATTRIBUTE vec4 VertexCoord;
+COMPAT_ATTRIBUTE vec4 COLOR;
+COMPAT_ATTRIBUTE vec4 TexCoord;
+COMPAT_VARYING vec4 COL0;
+COMPAT_VARYING vec4 TEX0;
+
+uniform mat4 MVPMatrix;
+uniform COMPAT_PRECISION int FrameDirection;
+uniform COMPAT_PRECISION int FrameCount;
+uniform COMPAT_PRECISION vec2 OutputSize;
+uniform COMPAT_PRECISION vec2 TextureSize;
+uniform COMPAT_PRECISION vec2 InputSize;
+
+void main()
+{
+    gl_Position = MVPMatrix * VertexCoord;
+    COL0 = COLOR;
+    TEX0.xy = TexCoord.xy;
+}
+
+#elif defined(FRAGMENT)
+
+#if __VERSION__ >= 130
+#define COMPAT_VARYING in
+#define COMPAT_TEXTURE texture
+out mediump vec4 FragColor;
+#else
+#define COMPAT_VARYING varying
+#define FragColor gl_FragColor
+#define COMPAT_TEXTURE texture2D
+#endif
+
+#ifdef GL_ES
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+#define COMPAT_PRECISION mediump
+#else
+#define COMPAT_PRECISION
+#endif
+
+uniform COMPAT_PRECISION int FrameDirection;
+uniform COMPAT_PRECISION int FrameCount;
+uniform COMPAT_PRECISION vec2 OutputSize;
+uniform COMPAT_PRECISION vec2 TextureSize;
+uniform COMPAT_PRECISION vec2 InputSize;
+uniform sampler2D Texture;
+COMPAT_VARYING vec4 TEX0;
+
+uniform sampler2D WorldLand, WorldUnits, WorldArt, WorldMasks, OrcSidebar;
+uniform int WorldReady;
+uniform vec4 NativeDialog;
+uniform int DialogFaction;
+uniform sampler2D DialogArt, DialogMap;
+uniform float WorldTime;
+uniform sampler2D CombatPalette, WakePattern;
+vec3 ownerColor(float team, float mask) {
+    if(team==5.0){
+        float shade=3.0-clamp(mask*4.0-.5,0.0,3.0);
+        vec2 uv=vec2(228.5+floor(shade),.5)/256.0;
+        return mix(COMPAT_TEXTURE(CombatPalette,uv).rgb,
+                   COMPAT_TEXTURE(CombatPalette,uv+vec2(1.0/256.0,0.0)).rgb,fract(shade));
+    }
+    float light=.33+.78*mask;
+    if(team==1.0)return light*vec3(.17,.43,1.0);
+    if(team==2.0)return light*vec3(.17,.84,.68);
+    if(team==3.0)return light*vec3(.70,.26,.91);
+    if(team==4.0)return light*vec3(.99,.55,.12);
+    if(team==6.0)return light*vec3(.91,.91,.91);
+    if(team==7.0)return light*vec3(.96,.86,.18);
+    return light*vec3(.93,.13,.10);
+}
+// Register the backdrop to Combat's minimap, status panel and command grid.
+vec2 sidebarUV(vec2 pos) {
+    float x = (pos.x - 60.0) * (51.5 / 56.0) + 55.5;
+    float y = pos.y * (149.0 / 155.0);
+    if (pos.y >= 155.0)
+        y = 149.0 + (pos.y - 155.0) * (173.5 / 181.0);
+    if (pos.y >= 336.0)
+        y = 322.5 + (pos.y - 336.0) * (46.0 / 48.0);
+    return vec2(x, y) / vec2(176.0, 464.0);
+}
+vec2 worldUV(vec4 entry,vec2 within) {
+    float page=entry.b-1.0;
+    float flags=mod(entry.a,16.0);
+    if(flags>=8.0)within.x=1.0-within.x;
+    return (vec2(mod(page,8.0),floor(page/8.0))+(entry.rg+within)/256.0)/8.0;
+}
+vec4 worldLayer(vec4 entry,vec2 within) {
+    float flags=mod(entry.a,16.0);
+    vec2 uv=worldUV(entry,within);
+    if(flags>=8.0)within.x=1.0-within.x;
+    vec2 masks=COMPAT_TEXTURE(WorldMasks,uv).rg;
+    // Keep water movement within the current native texel and its page.
+    vec2 ripple=vec2(sin(WorldTime*2.5+entry.g*.45),cos(WorldTime*2.0+entry.r*.47));
+    vec2 warped=clamp(within+ripple*.32*masks.g,vec2(.101),vec2(.899));
+    vec2 sampleUV=uv+(warped-within)/2048.0;
+    vec4 art=COMPAT_TEXTURE(WorldArt,sampleUV);
+    art.rgb=mix(art.rgb,ownerColor(mod(flags,8.0),masks.r),smoothstep(.025,.18,masks.r));
+    return art;
+}
+
+uniform sampler2D HudFont, WorldCharms;
+vec3 drawCharm(vec4 charm,vec2 pos,vec3 background){
+    if(charm.b<.5)return background;
+    vec4 art=worldLayer(charm,fract(pos));
+    return mix(background,art.rgb,art.a);
+}
+uniform sampler2D HumanSidebar;
+uniform sampler2D FootmanArt, FootmanTeam, FootmanMap;
+uniform int FootmanEnabled, ClassicGraphics;
+// compatibility #defines
+#define Source Texture
+#define vTexCoord TEX0.xy
+
+#define SourceSize vec4(TextureSize, 1.0 / TextureSize) //either TextureSize or InputSize
+#define outsize vec4(OutputSize, 1.0 / OutputSize)
+
+uniform int PausedGrayscale;
+uniform vec2 UnitMapSize;
+vec2 unitMapSize(){
+    return UnitMapSize.y>0.0?UnitMapSize:InputSize;
+}
+vec4 commandTexel(float index){
+    vec2 size=unitMapSize();
+    vec2 point=vec2(mod(index,size.x),InputSize.y+floor(index/size.x));
+    return floor(COMPAT_TEXTURE(WorldUnits,(point+0.5)/size)*255.0+0.5);
+}
+vec4 unitPlacement(vec4 owner,vec2 pixel){
+    if(owner.b!=246.0)return owner;
+    float command=owner.r+256.0*owner.g;
+    vec4 origin=commandTexel(2.0*command);
+    vec4 atlas=commandTexel(2.0*command+1.0);
+    vec2 xy=origin.rb+256.0*origin.ga;
+    xy-=65536.0*step(vec2(32768.0),xy);
+    vec2 local=pixel-xy;
+    if(mod(owner.a,16.0)>=8.0)local.x=atlas.a-local.x;
+    return vec4(atlas.rg+local,atlas.b,owner.a);
+}
+void drawScene(out vec4 pixel)
+{
+    vec2 pos = TEX0.xy * TextureSize;
+    if(ClassicGraphics!=0){pixel=COMPAT_TEXTURE(Texture,(floor(pos)+.5)/TextureSize);return;}
+    vec4 entry = floor(COMPAT_TEXTURE(FootmanMap,(floor(pos)+0.5)/InputSize)*255.0+0.5);
+    if(WorldReady!=0 && FootmanEnabled!=0){
+        vec4 glyph=floor(COMPAT_TEXTURE(WorldUnits,(floor(pos)+.5)/unitMapSize())*255.0+.5);
+        if(glyph.b==248.0){
+            vec3 top=COMPAT_TEXTURE(CombatPalette,vec2(glyph.r+.5,.5)/256.0).rgb;
+            vec3 bottom=COMPAT_TEXTURE(CombatPalette,vec2(glyph.g+.5,.5)/256.0).rgb;
+            pixel=vec4(.25*(top+bottom),1.0);return;
+        }
+        if(glyph.b==247.0 || glyph.b==249.0 || glyph.b==251.0){
+            float index=glyph.b==251.0?250.0:glyph.r;
+            pixel=vec4(COMPAT_TEXTURE(CombatPalette,vec2(index+.5,.5)/256.0).rgb,1.0);return;
+        }
+        if(glyph.b==253.0){
+            vec2 uv=sidebarUV(pos);
+            pixel=glyph.a>.5?COMPAT_TEXTURE(OrcSidebar,uv):COMPAT_TEXTURE(HumanSidebar,uv);
+            return;
+        }
+        if(glyph.b==254.0){
+            float bg=floor(glyph.a*.5);
+            vec3 back;
+            if(bg==0.0)back=COMPAT_TEXTURE(HumanSidebar,sidebarUV(pos)).rgb;
+            else if(bg==1.0)back=COMPAT_TEXTURE(OrcSidebar,sidebarUV(pos)).rgb;
+            else if(bg==2.0 || bg==5.0){
+                float index=floor(COMPAT_TEXTURE(WorldLand,(floor(pos)+.5)/InputSize).r*255.0+.5);
+                back=COMPAT_TEXTURE(CombatPalette,vec2(index+.5,.5)/256.0).rgb;
+            }
+            else if(floor(pos.y)==319.0)back=vec3(0.0);
+            else back=COMPAT_TEXTURE(CombatPalette,vec2(bg==3.0?186.5:99.5,.5)/256.0).rgb;
+            vec2 ink=COMPAT_TEXTURE(HudFont,(glyph.rg+fract(pos))/256.0).rg;
+            vec3 face=mod(glyph.a,2.0)>.5?vec3(.96,.88,.13):vec3(.99,.98,.94);
+            back=mix(back,vec3(.035),ink.g);
+            pixel=vec4(mix(back,face,ink.r),1.0);return;
+        }
+    }
+    if (entry.r==255.0 && FootmanEnabled!=0) {
+        // Match the top, minimap, status panel and command panel to Combat's controls.
+        vec2 hudUV=sidebarUV(pos);
+        pixel=vec4(COMPAT_TEXTURE(HumanSidebar,hudUV).rgb,1.0);
+        return;
+    }
+    if (FootmanEnabled != 0 && entry.r > 0.0 && entry.r < 255.0) {
+        float variant = entry.r-1.0;
+        float frame = floor(variant*0.5);
+        vec2 within = entry.gb+fract(pos);
+        if (mod(variant,2.0)>0.5) within.x=72.0-within.x;
+        vec2 atlasUV=(vec2(mod(frame,8.0),floor(frame/8.0))+within/72.0)/8.0;
+        vec4 art=COMPAT_TEXTURE(FootmanArt,atlasUV);
+        float mask=COMPAT_TEXTURE(FootmanTeam,atlasUV).r;
+        vec3 rgb=mix(art.rgb,ownerColor(entry.a,mask),smoothstep(.025,.18,mask));
+        vec3 ground=COMPAT_TEXTURE(Texture,TEX0.xy).rgb;
+        if(WorldReady!=0){
+            vec4 land=floor(COMPAT_TEXTURE(WorldLand,(floor(pos)+.5)/InputSize)*255.0+.5);
+            if(land.b>0.0)ground=worldLayer(land,fract(pos)).rgb;
+        }
+        vec3 composite=mix(ground,rgb,art.a);
+        if(WorldReady!=0){
+            vec4 charm=floor(COMPAT_TEXTURE(WorldCharms,(floor(pos)+.5)/InputSize)*255.0+.5);
+            composite=drawCharm(charm,pos,composite);
+        }
+        pixel=vec4(composite,1.0);
+        return;
+    }
+    if (WorldReady!=0 && FootmanEnabled!=0) {
+        vec2 address=(floor(pos)+.5)/InputSize;
+        vec4 land=floor(COMPAT_TEXTURE(WorldLand,address)*255.0+.5);
+        vec4 unit=unitPlacement(floor(COMPAT_TEXTURE(WorldUnits,(floor(pos)+.5)/unitMapSize())*255.0+.5),floor(pos));
+        if(unit.b==255.0){pixel=vec4(COMPAT_TEXTURE(OrcSidebar,sidebarUV(pos)).rgb,1.0);return;}
+        vec4 charm=floor(COMPAT_TEXTURE(WorldCharms,address)*255.0+.5);
+        if(unit.b==251.0 || unit.b==252.0){
+            float index=unit.b==251.0?250.0:unit.r;
+            vec3 native=COMPAT_TEXTURE(CombatPalette,vec2(index+.5,.5)/256.0).rgb;
+            pixel=vec4(drawCharm(charm,pos,native),1.0);return;
+        }
+        if(charm.b>0.0 || unit.b>0.0 || (land.b>0.0 && (land.a==0.0 || land.a==16.0))) {
+            vec3 back=COMPAT_TEXTURE(Texture,TEX0.xy).rgb;
+            bool fire=mod(floor(charm.a/64.0),2.0)>0.5;
+            // The native framebuffer already contains the opaque classic funnel here.
+            bool whirlwindInk=mod(floor(charm.a/16.0),4.0)>2.5;
+            if(land.b>0.0 && (!fire || whirlwindInk || unit.b>0.0 || land.a<128.0))back=worldLayer(land,fract(pos)).rgb;
+            if(unit.b>0.0){
+                vec2 uv=worldUV(unit,fract(pos));
+                float wake=mod(floor(unit.a/64.0),2.0)>.5?COMPAT_TEXTURE(WorldMasks,uv).b:0.0;
+                if(wake>.02){
+                    vec2 flow=uv*16.0+vec2(1.0,-2.0)*(WorldTime/60.0);
+                    // The green channel contains wave crests in the Remastered water texture.
+                    float crest=COMPAT_TEXTURE(WakePattern,flow).g;
+                    back=mix(back,vec3(1.0),.38*wake*smoothstep(.24,.62,crest));
+                }
+                vec4 front=worldLayer(unit,fract(pos));
+                back=mix(back,front.rgb,front.a);
+            }
+            pixel=vec4(drawCharm(charm,pos,back),1.0);
+            return;
+        }
+    }
+    // We're going to sample a a 4x4 grid of texels surrounding the target UV coordinate. We'll do this by rounding
+    // down the sample location to get the exact center of our "starting" texel. The starting texel will be at
+    // location [1, 1] in the grid, where [0, 0] is the top left corner.
+    vec2 samplePos = vTexCoord * SourceSize.xy;
+    vec2 texPos1 = floor(samplePos - 0.5) + 0.5;
+
+    // Compute the fractional offset from our starting texel to our original sample location, which we'll
+    // feed into the Catmull-Rom spline function to get our filter weights.
+    vec2 f = samplePos - texPos1;
+
+    // Compute the Catmull-Rom weights using the fractional offset that we calculated earlier.
+    // These equations are pre-expanded based on our knowledge of where the texels will be located,
+    // which lets us avoid having to evaluate a piece-wise function.
+    vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+    vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+    vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+    vec2 w3 = f * f * (-0.5 + 0.5 * f);
+
+    // Work out weighting factors and sampling offsets that will let us use bilinear filtering to
+    // simultaneously evaluate the middle 2 samples from the 4x4 grid.
+    vec2 w12 = w1 + w2;
+    vec2 offset12 = w2 / (w1 + w2);
+
+    // Compute the final UV coordinates we'll use for sampling the texture
+    vec2 texPos0  = texPos1 - 1.;
+    vec2 texPos3  = texPos1 + 2.;
+    vec2 texPos12 = texPos1 + offset12;
+
+    texPos0  *= SourceSize.zw;
+    texPos3  *= SourceSize.zw;
+    texPos12 *= SourceSize.zw;
+
+    float wtm = w12.x * w0.y;
+    float wml = w0.x * w12.y;
+    float wmm = w12.x * w12.y;
+    float wmr = w3.x * w12.y;
+    float wbm = w12.x * w3.y;
+
+    vec3 result = vec3(0.0f);
+
+    result += COMPAT_TEXTURE(Source, vec2(texPos12.x, texPos0.y)).rgb * wtm;
+    result += COMPAT_TEXTURE(Source, vec2(texPos0.x, texPos12.y)).rgb * wml;
+    result += COMPAT_TEXTURE(Source, vec2(texPos12.x, texPos12.y)).rgb * wmm;
+    result += COMPAT_TEXTURE(Source, vec2(texPos3.x, texPos12.y)).rgb * wmr;
+    result += COMPAT_TEXTURE(Source, vec2(texPos12.x, texPos3.y)).rgb * wbm;
+
+    pixel = vec4(result * (1./(wtm+wml+wmm+wmr+wbm)), 1.0);
+}
+void main(){
+    vec2 pos=floor(TEX0.xy*TextureSize);
+    if(WorldReady!=0 && ClassicGraphics==0 && all(greaterThanEqual(pos,NativeDialog.xy)) &&
+       all(lessThan(pos,NativeDialog.xy+NativeDialog.zw))){
+        vec2 local=pos-NativeDialog.xy;
+        vec2 within=fract(TEX0.xy*TextureSize);
+        vec3 rgb=COMPAT_TEXTURE(Texture,(pos+.5)/TextureSize).rgb;
+        if(DialogFaction>0){
+            vec2 address=(local+.5)/vec2(384.0,704.0);
+            vec4 cell=floor(COMPAT_TEXTURE(DialogMap,address)*255.0+.5);
+            float column=float(DialogFaction-1)*1024.0;
+            if(cell.a==1.0 || cell.a>=5.0){
+                vec2 uv=clamp((local+within)/NativeDialog.zw*1024.0,vec2(.5),vec2(1023.5));
+                rgb=COMPAT_TEXTURE(DialogArt,(vec2(column,0.0)+uv)/2048.0).rgb;
+            }else if(cell.a>=2.0){
+                vec2 uv=clamp((cell.rg+within)/vec2(cell.b,28.0)*vec2(1024.0,128.0),vec2(.5),vec2(1023.5,127.5));
+                rgb=COMPAT_TEXTURE(DialogArt,(vec2(column,1024.0+(cell.a-2.0)*128.0)+uv)/2048.0).rgb;
+            }
+            if(cell.a>=5.0){
+                vec2 uv=clamp((cell.rg+within)/vec2(cell.b,17.0)*vec2(256.0,64.0),vec2(.5),vec2(255.5,63.5));
+                vec2 offset=vec2(1536.0+column*.25,1408.0+(cell.a-5.0)*64.0);
+                vec4 widget=COMPAT_TEXTURE(DialogArt,(offset+uv)/2048.0);
+                rgb=mix(rgb,widget.rgb,widget.a);
+            }
+            vec4 glyph=floor(COMPAT_TEXTURE(DialogMap,address+vec2(0.0,.5))*255.0+.5);
+            if(glyph.b==254.0){
+                vec2 ink=glyph.a>=12.0?COMPAT_TEXTURE(HudFont,(glyph.rg+within)/256.0).rg:COMPAT_TEXTURE(DialogArt,(vec2(0.0,1408.0)+(glyph.rg+within)*6.0)/2048.0).rg;
+                rgb=mix(mix(rgb,vec3(.035),ink.g),mod(glyph.a,2.0)>.5?vec3(.99,.83,.14):vec3(.99,.98,.94),ink.r);
+            }
+        }
+        FragColor=vec4(rgb,1.0);
+        return;
+    }
+    vec4 pixel;
+    drawScene(pixel);
+    if(WorldReady!=0 && FootmanEnabled!=0 && ClassicGraphics==0){
+        vec2 address=(floor(TEX0.xy*TextureSize)+.5)/InputSize;
+        float flags=floor(COMPAT_TEXTURE(WorldLand,address).a*255.0+.5);
+        if(mod(floor(flags/16.0),2.0)>0.5 && floor(TEX0.x*TextureSize.x)>=176.0 &&
+           floor(TEX0.y*TextureSize.y)>=16.0 && floor(TEX0.y*TextureSize.y)<InputSize.y-16.0)
+            pixel.rgb*=.5;
+    }
+    if(PausedGrayscale!=0 && ClassicGraphics==0)
+        pixel.rgb=vec3(dot(pixel.rgb,vec3(.30,.59,.11)));
+    FragColor=pixel;
+}
+#endif

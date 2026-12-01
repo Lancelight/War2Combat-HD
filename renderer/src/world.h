@@ -1,0 +1,12 @@
+#ifndef WAR2_HD_WORLD_H
+#define WAR2_HD_WORLD_H
+#include <windows.h>
+#include "opengl_utils.h"
+
+void world_init(GLuint program,int width,int height);
+void world_snapshot_units(void);
+int world_has_unit_commands(void);
+void world_close(void);
+void world_update(const unsigned char *screen,int pitch,const int *palette);
+void world_present(void);
+#endif

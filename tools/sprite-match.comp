@@ -1,0 +1,58 @@
+#version 430
+// Each job compares one candidate placement against the indexed game surface.
+// Covered candidates are rechecked in draw order by the compositor.
+layout(local_size_x=64) in;
+layout(std430,binding=0) readonly buffer Surface { uint surface[]; };
+layout(std430,binding=1) readonly buffer Fog { uint fog[]; };
+layout(std430,binding=2) readonly buffer Patterns { uint patterns[]; };
+layout(std430,binding=3) readonly buffer Candidates { ivec4 jobs[]; };
+layout(std430,binding=4) writeonly buffer Decisions { int decisions[]; };
+uniform ivec4 dimensions; // width, height, pitch, job count
+uint pixel(int x,int y){
+    int i=y*dimensions.z+x;
+    return (surface[i>>2]>>((i&3)*8))&255u;
+}
+bool hidden(int x,int y){
+    int i=y*dimensions.x+x;
+    return ((fog[i>>2]>>((i&3)*8))&255u)==2u;
+}
+uint pattern(int offset,int width,int x,int y,bool flip){
+    int i=offset+y*width+(flip?width-1-x:x);
+    return (patterns[i>>2]>>((i&3)*8))&255u;
+}
+void main(){
+    int n=int(gl_GlobalInvocationID.x);
+    if(n>=dimensions.w)return;
+    ivec4 job=jobs[n];
+    int w=job.w&511,h=(job.w>>9)&511;
+    bool flip=(job.w&(1<<18))!=0,portrait=(job.w&(1<<19))!=0;
+    ivec2 lo=max(ivec2(0),ivec2(portrait?0:176,portrait?160:16)-job.xy);
+    ivec2 hi=min(ivec2(w,h),ivec2(portrait?176:dimensions.x-16,portrait?dimensions.y:dimensions.y-16)-job.xy);
+    int tested=0,failed=0;
+    ivec2 stepSize=max(ivec2(1),(hi-lo)/6);
+    for(int y=lo.y;y<hi.y;y+=stepSize.y)for(int x=lo.x;x<hi.x;x+=stepSize.x){
+        uint want=pattern(job.z,w,x,y,flip);
+        if(want==0u || (want>=208u && want<212u) || (!portrait && hidden(job.x+x,job.y+y)))continue;
+        tested++;
+        if(pixel(job.x+x,job.y+y)!=want)failed++;
+    }
+    decisions[n]=-1;
+    if(tested>=6 && failed*2>tested)return;
+    int total=0,matched=0,votes[8]=int[8](0,0,0,0,0,0,0,0);
+    for(int y=lo.y;y<hi.y;y++)for(int x=lo.x;x<hi.x;x++){
+        uint want=pattern(job.z,w,x,y,flip);
+        if(want==0u || (!portrait && hidden(job.x+x,job.y+y)))continue;
+        uint seen=pixel(job.x+x,job.y+y);
+        if(want>=208u && want<212u){
+            uint delta=seen-want;
+            if(delta<32u && (delta&3u)==0u)votes[delta/4u]++;
+        }else{
+            total++;
+            if(seen==want)matched++;
+        }
+    }
+    if(matched<4 || matched*3<total*2)return;
+    int team=0;
+    for(int i=1;i<8;i++)if(votes[i]>votes[team])team=i;
+    decisions[n]=team;
+}

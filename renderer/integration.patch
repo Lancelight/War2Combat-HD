@@ -1,0 +1,224 @@
+diff --git a/Makefile b/Makefile
+index 7889b8e..39a965a 100644
+--- a/Makefile
++++ b/Makefile
+@@ -5,7 +5,7 @@ LDFLAGS   = -Iinc -Wall -Wl,--enable-stdcall-fixup -s
+ CFLAGS    = -std=c99
+ LIBS      = -lgdi32 -lwinmm -lpsapi -ldbghelp -lole32
+ 
+-FILES = src/IDirect3D/IDirect3D.c \
++FILES = src/sprite_modes.c src/graphics_menu.c src/world.c src/output.c src/footman.c src/IDirect3D/IDirect3D.c \
+         src/IDirect3D/IDirect3D2.c \
+         src/IDirect3D/IDirect3D3.c \
+         src/IDirect3D/IDirect3D7.c \
+diff --git a/inc/dllmain.h b/inc/dllmain.h
+index f23fef6..76d25f3 100644
+--- a/inc/dllmain.h
++++ b/inc/dllmain.h
+@@ -16,6 +16,7 @@ typedef enum PROCESS_DPI_AWARENESS {
+     PROCESS_PER_MONITOR_DPI_AWARE = 2
+ } PROCESS_DPI_AWARENESS;
+ 
++#ifndef DPI_AWARENESS_CONTEXT_UNAWARE
+ DECLARE_HANDLE(DPI_AWARENESS_CONTEXT);
+ #define DPI_AWARENESS_CONTEXT_UNAWARE              ((DPI_AWARENESS_CONTEXT)-1)
+ #define DPI_AWARENESS_CONTEXT_SYSTEM_AWARE         ((DPI_AWARENESS_CONTEXT)-2)
+@@ -23,6 +24,8 @@ DECLARE_HANDLE(DPI_AWARENESS_CONTEXT);
+ #define DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 ((DPI_AWARENESS_CONTEXT)-4)
+ #define DPI_AWARENESS_CONTEXT_UNAWARE_GDISCALED    ((DPI_AWARENESS_CONTEXT)-5)
+ 
++#endif
++
+ typedef HRESULT(__stdcall* SETPROCESSDPIAWERENESSPROC)(PROCESS_DPI_AWARENESS);
+ typedef BOOL(__stdcall* SETPROCESSDPIAWAREPROC)();
+ typedef BOOL(__stdcall* SETPROCESSDPIAWARENESSCONTEXTPROC)(DPI_AWARENESS_CONTEXT);
+diff --git a/src/render_ogl.c b/src/render_ogl.c
+index 87c6b1e..265adff 100644
+--- a/src/render_ogl.c
++++ b/src/render_ogl.c
+@@ -8,10 +8,22 @@
+ #include "openglshader.h"
+ #include "render_gdi.h"
+ #include "render_ogl.h"
++#include "world.h"
+ #include "utils.h"
+ #include "debug.h"
+ 
+ 
++void graphics_menu_init(void);
++BOOL graphics_menu_update(void);
++void output_init(void);
++void output_close(void);
++void output_begin(void);
++void output_end(int,int,int,int);
++void footman_init(GLuint,int,int);
++void footman_close(void);
++void footman_update_scene(const unsigned char *,int,int);
++void footman_present(HWND);
++
+ static HGLRC ogl_create_core_context(HDC hdc);
+ static HGLRC ogl_create_context(HDC hdc);
+ static void ogl_build_programs();
+@@ -51,7 +63,15 @@ DWORD WINAPI ogl_render_main(void)
+         g_ogl.got_error = g_ogl.got_error || glGetError() != GL_NO_ERROR;
+         g_ogl.use_opengl = (g_ogl.main_program || g_ddraw->bpp == 16 || g_ddraw->bpp == 32) && !g_ogl.got_error;
+ 
++        graphics_menu_init();
++        if (g_ogl.use_opengl && g_ddraw->bpp == 8)
++            footman_init(g_ogl.scale_program,g_ddraw->width,g_ddraw->height);
++        if (g_ogl.use_opengl && g_ogl.scale_program) output_init();
++        if (g_ogl.use_opengl && g_ddraw->bpp==8)world_init(g_ogl.scale_program,g_ddraw->width,g_ddraw->height);
+         ogl_render();
++        world_close();
++        output_close();
++        footman_close();
+ 
+         ogl_delete_context(g_ogl.context);
+     }
+@@ -78,7 +98,17 @@ static HGLRC ogl_create_core_context(HDC hdc)
+         WGL_CONTEXT_PROFILE_MASK_ARB, WGL_CONTEXT_CORE_PROFILE_BIT_ARB,
+         0 };
+ 
+-    HGLRC context = wglCreateContextAttribsARB(hdc, 0, attribs);
++    HGLRC context = NULL;
++    if (GetFileAttributesA("WorldHD/sprite-match.comp") != INVALID_FILE_ATTRIBUTES)
++    {
++        attribs[1] = 4;
++        attribs[3] = 3;
++        context = wglCreateContextAttribsARB(hdc, 0, attribs);
++        attribs[1] = 3;
++        attribs[3] = 2;
++    }
++    if (!context)
++        context = wglCreateContextAttribsARB(hdc, 0, attribs);
+     BOOL made_current = context && xwglMakeCurrent(hdc, context);
+ 
+     if (made_current)
+@@ -407,6 +437,7 @@ static void ogl_init_scale_program()
+ 
+     glUseProgram(g_ogl.scale_program);
+ 
++    glUniform1i(glGetUniformLocation(g_ogl.scale_program, "CombatPalette"), 1);
+     GLint vertex_coord_attr_loc = glGetAttribLocation(g_ogl.scale_program, "VertexCoord");
+     g_ogl.scale_tex_coord_attr_loc = glGetAttribLocation(g_ogl.scale_program, "TexCoord");
+     g_ogl.frame_count_uni_loc = glGetUniformLocation(g_ogl.scale_program, "FrameCount");
+@@ -559,6 +590,9 @@ static void ogl_render()
+ {
+     BOOL needs_update = FALSE;
+     LONG clear_count = 0;
++    BYTE *frame_snapshot=g_ddraw->bpp==8?malloc((size_t)g_ddraw->width*g_ddraw->height):NULL;
++    BOOL remastered=TRUE;
++    GLint style_uniform=glGetUniformLocation(g_ogl.scale_program,"ClassicGraphics");
+ 
+     glViewport(
+         g_ddraw->render.viewport.x, g_ddraw->render.viewport.y,
+@@ -588,6 +622,7 @@ static void ogl_render()
+         static int tex_index = 0, pal_index = 0;
+ 
+         BOOL scale_changed = FALSE;
++        int snapshot_pitch=0, snapshot_palette[256];
+ 
+         if (InterlockedExchange(&g_ddraw->render.clear_screen, FALSE))
+             clear_count = 10;
+@@ -639,6 +674,17 @@ static void ogl_render()
+ 
+             if (InterlockedExchange(&g_ddraw->render.surface_updated, FALSE) || g_ddraw->render.minfps == -2)
+             {
++                if(g_ddraw->bpp==8)remastered=graphics_menu_update();
++                const void *frame_pixels=g_ddraw->primary->surface;
++                if(remastered && g_ddraw->bpp==8 && frame_snapshot){
++                    world_snapshot_units();
++                    const BYTE *source=frame_pixels;
++                    for(int y=0;y<g_ddraw->height;y++)
++                        memcpy(frame_snapshot+(size_t)y*g_ddraw->width,source+(size_t)y*g_ddraw->primary->l_pitch,g_ddraw->width);
++                    frame_pixels=frame_snapshot;
++                    snapshot_pitch=g_ddraw->width;
++                    memcpy(snapshot_palette,g_ddraw->primary->palette->data_bgr,sizeof(snapshot_palette));
++                }
+                 if (++tex_index >= TEXTURE_COUNT)
+                     tex_index = 0;
+ 
+@@ -656,7 +702,7 @@ static void ogl_render()
+                     g_ddraw->height,
+                     g_ogl.surface_format,
+                     g_ogl.surface_type,
+-                    g_ddraw->primary->surface);
++                    frame_pixels);
+ 
+                 if (g_ogl.adjust_alignment)
+                     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+@@ -704,6 +750,13 @@ static void ogl_render()
+         }
+ 
+         LeaveCriticalSection(&g_ddraw->cs);
++        /* HD recognition reads only the render thread's copy. Let Combat update
++           input feedback and draw its next surface while we process this one. */
++        if(snapshot_pitch){
++            footman_update_scene(frame_snapshot,snapshot_pitch,!world_has_unit_commands());
++            world_update(frame_snapshot,snapshot_pitch,snapshot_palette);
++        }
++
+ 
+         if (g_ddraw->wine)
+         {
+@@ -777,9 +830,7 @@ static void ogl_render()
+ 
+             glBindFramebuffer(GL_FRAMEBUFFER, 0);
+ 
+-            glActiveTexture(GL_TEXTURE1);
+-            glBindTexture(GL_TEXTURE_2D, 0);
+-
++            /* Keep the active Combat palette available to the HD scale pass. */
+             if (g_ddraw->child_window_exists)
+             {
+                 glViewport(0, g_ddraw->render.height - g_ddraw->height, g_ddraw->width, g_ddraw->height);
+@@ -796,6 +847,9 @@ static void ogl_render()
+             /* apply filter */
+ 
+             glUseProgram(g_ogl.scale_program);
++            glUniform1i(style_uniform,!remastered || (g_ddraw->bpp==8 && !frame_snapshot));
++            footman_present(g_ddraw->hwnd);
++            world_present();
+             glActiveTexture(GL_TEXTURE0);
+             glBindTexture(GL_TEXTURE_2D, g_ogl.frame_buffer_tex_id);
+ 
+@@ -803,9 +857,11 @@ static void ogl_render()
+             if (g_ogl.frame_count_uni_loc != -1)
+                 glUniform1i(g_ogl.frame_count_uni_loc, frames++);
+ 
++            output_begin();
+             glBindVertexArray(g_ogl.scale_vao);
+             glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, 0);
+             glBindVertexArray(0);
++            output_end(g_ddraw->render.viewport.x,g_ddraw->render.viewport.y,g_ddraw->render.viewport.width,g_ddraw->render.viewport.height);
+         }
+         else if (g_oglu_got_version3 && g_ogl.main_program)
+         {
+@@ -837,6 +893,7 @@ static void ogl_render()
+ 
+     if (g_ddraw->vhack)
+         InterlockedExchange(&g_ddraw->upscale_hack_active, FALSE);
++    free(frame_snapshot);
+ }
+ 
+ static void ogl_delete_context(HGLRC context)
+diff --git a/src/wndproc.c b/src/wndproc.c
+index 230d050..af00a18 100644
+--- a/src/wndproc.c
++++ b/src/wndproc.c
+@@ -14,6 +14,8 @@
+ #include "debug.h"
+ 
+ 
++BOOL graphics_menu_message(HWND,UINT);
++
+ LRESULT CALLBACK fake_WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
+ {
+     /*
+@@ -784,5 +786,6 @@ LRESULT CALLBACK fake_WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
+     }
+     }
+ 
++    if (graphics_menu_message(hWnd,uMsg))return 0;
+     return CallWindowProcA(g_ddraw->wndproc, hWnd, uMsg, wParam, lParam);
+ }
