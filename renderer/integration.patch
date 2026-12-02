@@ -235,7 +235,7 @@ index 87c6b1e..265adff 100644
  
  static void ogl_delete_context(HGLRC context)
 diff --git a/src/winapi_hooks.c b/src/winapi_hooks.c
-index 7231cf9..03bf871 100644
+index 7231cf9..6c6dd82 100644
 --- a/src/winapi_hooks.c
 +++ b/src/winapi_hooks.c
 @@ -1,6 +1,7 @@
@@ -246,7 +246,7 @@ index 7231cf9..03bf871 100644
  #include "debug.h"
  #include "config.h"
  #include "dd.h"
-@@ -581,17 +582,86 @@ HMODULE WINAPI fake_LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, DWORD dw
+@@ -581,17 +582,96 @@ HMODULE WINAPI fake_LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, DWORD dw
      return hmod;
  }
  
@@ -283,19 +283,29 @@ index 7231cf9..03bf871 100644
 +        !EqualRect(&covered, &monitor.rcMonitor))
 +        return FALSE;
 +
++    /* Storm uses the original dialog size even in widescreen gameplay. */
++    const int dialog_width = 640, dialog_height = 480;
++    /* Low resolution modes can be available even when enumeration hides them. */
++    DEVMODEA native = original;
++    native.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
++    native.dmPelsWidth = dialog_width;
++    native.dmPelsHeight = dialog_height;
++    if (ChangeDisplaySettingsExA(monitor.szDevice, &native, NULL, CDS_TEST, NULL) == DISP_CHANGE_SUCCESSFUL)
++        best = native;
++
++    BOOL exact = best.dmSize != 0;
 +    int best_score = INT_MAX;
-+    for (DWORD i = 0; EnumDisplaySettingsExA(monitor.szDevice, i, &mode, 0); ++i)
++    for (DWORD i = 0; !exact; ++i)
 +    {
-+        if (mode.dmPelsWidth < g_ddraw->width || mode.dmPelsHeight < g_ddraw->height ||
-+            mode.dmPelsWidth >= original.dmPelsWidth || mode.dmPelsHeight >= original.dmPelsHeight ||
++        if (!EnumDisplaySettingsExA(monitor.szDevice, i, &mode, 0))
++            break;
++        if (mode.dmPelsWidth < dialog_width || mode.dmPelsHeight < dialog_height ||
++            mode.dmPelsWidth > original.dmPelsWidth || mode.dmPelsHeight >= original.dmPelsHeight ||
 +            mode.dmBitsPerPel != original.dmBitsPerPel || mode.dmDisplayOrientation != original.dmDisplayOrientation ||
 +            (mode.dmDisplayFlags & DM_INTERLACED))
 +            continue;
 +
-+        /* Prefer the desktop aspect ratio, then the smallest fitting mode. */
-+        double aspect = (double)mode.dmPelsWidth * original.dmPelsHeight /
-+            ((double)mode.dmPelsHeight * original.dmPelsWidth);
-+        int score = (aspect < 0.98 || aspect > 1.02 ? 100000 : 0) + (int)mode.dmPelsHeight * 10 +
++        int score = (mode.dmPelsWidth * mode.dmPelsHeight) +
 +            min(9, abs((int)mode.dmDisplayFrequency - (int)original.dmDisplayFrequency));
 +        if (score < best_score && ChangeDisplaySettingsExA(monitor.szDevice, &mode, NULL, CDS_TEST, NULL) == DISP_CHANGE_SUCCESSFUL)
 +        {
@@ -310,8 +320,8 @@ index 7231cf9..03bf871 100644
 +    bnet_original_mode = original;
 +    lstrcpynA(bnet_device, monitor.szDevice, sizeof(bnet_device));
 +    GetMonitorInfoA(handle, (MONITORINFO *)&monitor);
-+    *x = monitor.rcMonitor.left + ((int)best.dmPelsWidth - (int)g_ddraw->width) / 2;
-+    *y = monitor.rcMonitor.top + ((int)best.dmPelsHeight - (int)g_ddraw->height) / 2;
++    *x = monitor.rcMonitor.left + ((int)best.dmPelsWidth - (int)dialog_width) / 2;
++    *y = monitor.rcMonitor.top + ((int)best.dmPelsHeight - (int)dialog_height) / 2;
 +    return TRUE;
 +}
 +
@@ -336,7 +346,7 @@ index 7231cf9..03bf871 100644
              SetFocus(g_ddraw->hwnd);
              mouse_lock();
  
-@@ -619,6 +689,13 @@ BOOL WINAPI fake_DestroyWindow(HWND hWnd)
+@@ -619,6 +699,13 @@ BOOL WINAPI fake_DestroyWindow(HWND hWnd)
          }
      }
  
@@ -350,7 +360,7 @@ index 7231cf9..03bf871 100644
      return result;
  }
  
-@@ -658,6 +735,9 @@ HWND WINAPI fake_CreateWindowExA(
+@@ -658,6 +745,9 @@ HWND WINAPI fake_CreateWindowExA(
  
              UINT flags = width != g_ddraw->width || height != g_ddraw->height ? 0 : SWP_NOMOVE;
  
@@ -360,7 +370,7 @@ index 7231cf9..03bf871 100644
              util_set_window_rect(x, y, g_ddraw->width, g_ddraw->height, flags);
              g_ddraw->resizable = FALSE;
  
-@@ -674,7 +754,7 @@ HWND WINAPI fake_CreateWindowExA(
+@@ -674,7 +764,7 @@ HWND WINAPI fake_CreateWindowExA(
          dwStyle |= WS_CLIPCHILDREN;
      }
  
@@ -369,7 +379,7 @@ index 7231cf9..03bf871 100644
          dwExStyle,
          lpClassName,
          lpWindowName,
-@@ -687,6 +767,9 @@ HWND WINAPI fake_CreateWindowExA(
+@@ -687,6 +777,9 @@ HWND WINAPI fake_CreateWindowExA(
          hMenu,
          hInstance,
          lpParam);

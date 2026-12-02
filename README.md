@@ -14,7 +14,7 @@ This graphics mod adds Classic and Remastered modes to the Game Menu in Warcraft
 
 The installer checks the game executable and the extracted files, backs up files it replaces, and enables Combat’s existing cursor plugin if available. It also recognizes an existing installation of this mod. If it detects a custom menu patch, it asks you to use a clean Combat installation.
 
-When Combat covers the monitor, opening Battle.net temporarily selects a smaller supported display mode so the login and channel controls are readable. Leaving Battle.net restores the previous display mode.
+When Combat covers the monitor, opening Battle.net requests the original 640 by 480 display mode so the display scales the complete login, lobby and Create Game dialogs. If the driver rejects that mode, Combat tries the smallest supported mode that fits the dialogs. Leaving Battle.net restores the previous display mode.
 
 ## Uninstall on Windows
 
