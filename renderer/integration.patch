@@ -1,5 +1,5 @@
 diff --git a/Makefile b/Makefile
-index 7889b8e..39a965a 100644
+index 7889b8e..2a57f4a 100644
 --- a/Makefile
 +++ b/Makefile
 @@ -5,7 +5,7 @@ LDFLAGS   = -Iinc -Wall -Wl,--enable-stdcall-fixup -s
@@ -32,6 +32,38 @@ index f23fef6..76d25f3 100644
  typedef HRESULT(__stdcall* SETPROCESSDPIAWERENESSPROC)(PROCESS_DPI_AWARENESS);
  typedef BOOL(__stdcall* SETPROCESSDPIAWAREPROC)();
  typedef BOOL(__stdcall* SETPROCESSDPIAWARENESSCONTEXTPROC)(DPI_AWARENESS_CONTEXT);
+diff --git a/inc/winapi_hooks.h b/inc/winapi_hooks.h
+index 3b4ca4c..b2f94c3 100644
+--- a/inc/winapi_hooks.h
++++ b/inc/winapi_hooks.h
+@@ -5,6 +5,7 @@
+ #include <windows.h>
+ 
+ 
++void bnet_restore_display(void);
+ BOOL WINAPI fake_GetCursorPos(LPPOINT lpPoint);
+ BOOL WINAPI fake_ClipCursor(const RECT* lpRect);
+ int WINAPI fake_ShowCursor(BOOL bShow);
+diff --git a/src/dd.c b/src/dd.c
+index a7d7149..88daab8 100644
+--- a/src/dd.c
++++ b/src/dd.c
+@@ -3,6 +3,7 @@
+ #include "IDirectDraw.h"
+ #include "dd.h"
+ #include "hook.h"
++#include "winapi_hooks.h"
+ #include "config.h"
+ #include "mouse.h"
+ #include "wndproc.h"
+@@ -943,6 +944,7 @@ ULONG dd_Release()
+ 
+     if (g_ddraw->ref == 0)
+     {
++        bnet_restore_display();
+         if (g_ddraw->bpp)
+         {
+             cfg_save();
 diff --git a/src/render_ogl.c b/src/render_ogl.c
 index 87c6b1e..265adff 100644
 --- a/src/render_ogl.c
@@ -202,6 +234,151 @@ index 87c6b1e..265adff 100644
  }
  
  static void ogl_delete_context(HGLRC context)
+diff --git a/src/winapi_hooks.c b/src/winapi_hooks.c
+index 7231cf9..03bf871 100644
+--- a/src/winapi_hooks.c
++++ b/src/winapi_hooks.c
+@@ -1,6 +1,7 @@
+ #include <windows.h>
+ #include <windowsx.h>
+ #include <math.h>
++#include <limits.h>
+ #include "debug.h"
+ #include "config.h"
+ #include "dd.h"
+@@ -581,17 +582,86 @@ HMODULE WINAPI fake_LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, DWORD dw
+     return hmod;
+ }
+ 
+-BOOL WINAPI fake_DestroyWindow(HWND hWnd)
++/* Storm paints its native dialogs in game pixels. A temporary monitor mode
++ * scales both the artwork and Windows input using the same coordinates. */
++static char bnet_device[CCHDEVICENAME];
++static DEVMODEA bnet_original_mode;
++
++void bnet_restore_display(void)
+ {
+-    BOOL result = real_DestroyWindow(hWnd);
++    if (bnet_device[0] &&
++        (ChangeDisplaySettingsExA(bnet_device, &bnet_original_mode, NULL, 0, NULL) == DISP_CHANGE_SUCCESSFUL ||
++         ChangeDisplaySettingsExA(bnet_device, NULL, NULL, 0, NULL) == DISP_CHANGE_SUCCESSFUL))
++        bnet_device[0] = 0;
++}
++
++static BOOL bnet_fit_monitor(int *x, int *y)
++{
++    MONITORINFOEXA monitor = { 0 };
++    monitor.cbSize = sizeof(monitor);
++    HMONITOR handle = MonitorFromWindow(g_ddraw->hwnd, MONITOR_DEFAULTTONEAREST);
++    DEVMODEA original = { 0 }, best = { 0 }, mode = { 0 };
++    original.dmSize = mode.dmSize = sizeof(mode);
++
++    if (bnet_device[0] || !GetMonitorInfoA(handle, (MONITORINFO *)&monitor) ||
++        !EnumDisplaySettingsExA(monitor.szDevice, ENUM_CURRENT_SETTINGS, &original, 0))
++        return FALSE;
++
++    /* Only take over the display for a game that already covers the monitor. */
++    RECT covered;
++    if (!IntersectRect(&covered, &g_ddraw->bnet_win_rect, &monitor.rcMonitor) ||
++        !EqualRect(&covered, &monitor.rcMonitor))
++        return FALSE;
++
++    int best_score = INT_MAX;
++    for (DWORD i = 0; EnumDisplaySettingsExA(monitor.szDevice, i, &mode, 0); ++i)
++    {
++        if (mode.dmPelsWidth < g_ddraw->width || mode.dmPelsHeight < g_ddraw->height ||
++            mode.dmPelsWidth >= original.dmPelsWidth || mode.dmPelsHeight >= original.dmPelsHeight ||
++            mode.dmBitsPerPel != original.dmBitsPerPel || mode.dmDisplayOrientation != original.dmDisplayOrientation ||
++            (mode.dmDisplayFlags & DM_INTERLACED))
++            continue;
++
++        /* Prefer the desktop aspect ratio, then the smallest fitting mode. */
++        double aspect = (double)mode.dmPelsWidth * original.dmPelsHeight /
++            ((double)mode.dmPelsHeight * original.dmPelsWidth);
++        int score = (aspect < 0.98 || aspect > 1.02 ? 100000 : 0) + (int)mode.dmPelsHeight * 10 +
++            min(9, abs((int)mode.dmDisplayFrequency - (int)original.dmDisplayFrequency));
++        if (score < best_score && ChangeDisplaySettingsExA(monitor.szDevice, &mode, NULL, CDS_TEST, NULL) == DISP_CHANGE_SUCCESSFUL)
++        {
++            best = mode;
++            best_score = score;
++        }
++    }
+ 
++    if (!best.dmSize || ChangeDisplaySettingsExA(monitor.szDevice, &best, NULL, CDS_FULLSCREEN, NULL) != DISP_CHANGE_SUCCESSFUL)
++        return FALSE;
++
++    bnet_original_mode = original;
++    lstrcpynA(bnet_device, monitor.szDevice, sizeof(bnet_device));
++    GetMonitorInfoA(handle, (MONITORINFO *)&monitor);
++    *x = monitor.rcMonitor.left + ((int)best.dmPelsWidth - (int)g_ddraw->width) / 2;
++    *y = monitor.rcMonitor.top + ((int)best.dmPelsHeight - (int)g_ddraw->height) / 2;
++    return TRUE;
++}
++
++static void bnet_finish_if_closed(HWND hWnd)
++{
+     if (g_ddraw && g_ddraw->hwnd != hWnd && g_ddraw->bnet_active)
+     {
+         RedrawWindow(NULL, NULL, NULL, RDW_ERASE | RDW_INVALIDATE | RDW_ALLCHILDREN);
+ 
+-        if (!FindWindowEx(HWND_DESKTOP, NULL, "SDlgDialog", NULL))
++        HWND dialog = NULL;
++        DWORD pid = 0;
++        while ((dialog = FindWindowEx(HWND_DESKTOP, dialog, "SDlgDialog", NULL)))
++        {
++            GetWindowThreadProcessId(dialog, &pid);
++            if (pid == GetCurrentProcessId())
++                return;
++        }
+         {
+             g_ddraw->bnet_active = FALSE;
++            bnet_restore_display();
+             SetFocus(g_ddraw->hwnd);
+             mouse_lock();
+ 
+@@ -619,6 +689,13 @@ BOOL WINAPI fake_DestroyWindow(HWND hWnd)
+         }
+     }
+ 
++}
++
++BOOL WINAPI fake_DestroyWindow(HWND hWnd)
++{
++    BOOL result = real_DestroyWindow(hWnd);
++    if (result)
++        bnet_finish_if_closed(hWnd);
+     return result;
+ }
+ 
+@@ -658,6 +735,9 @@ HWND WINAPI fake_CreateWindowExA(
+ 
+             UINT flags = width != g_ddraw->width || height != g_ddraw->height ? 0 : SWP_NOMOVE;
+ 
++            if (bnet_fit_monitor(&x, &y))
++                flags = 0;
++
+             util_set_window_rect(x, y, g_ddraw->width, g_ddraw->height, flags);
+             g_ddraw->resizable = FALSE;
+ 
+@@ -674,7 +754,7 @@ HWND WINAPI fake_CreateWindowExA(
+         dwStyle |= WS_CLIPCHILDREN;
+     }
+ 
+-    return real_CreateWindowExA(
++    HWND created = real_CreateWindowExA(
+         dwExStyle,
+         lpClassName,
+         lpWindowName,
+@@ -687,6 +767,9 @@ HWND WINAPI fake_CreateWindowExA(
+         hMenu,
+         hInstance,
+         lpParam);
++    if (!created && HIWORD(lpClassName) && !_strcmpi(lpClassName, "SDlgDialog"))
++        bnet_finish_if_closed(NULL);
++    return created;
+ }
+ 
+ HRESULT WINAPI fake_CoCreateInstance(REFCLSID rclsid, LPUNKNOWN pUnkOuter, DWORD dwClsContext, REFIID riid, LPVOID* ppv)
 diff --git a/src/wndproc.c b/src/wndproc.c
 index 230d050..af00a18 100644
 --- a/src/wndproc.c

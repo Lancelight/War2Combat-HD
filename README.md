@@ -14,6 +14,8 @@ This graphics mod adds Classic and Remastered modes to the Game Menu in Warcraft
 
 The installer checks the game executable and the extracted files, backs up files it replaces, and enables Combat’s existing cursor plugin if available. It also recognizes an existing installation of this mod. If it detects a custom menu patch, it asks you to use a clean Combat installation.
 
+When Combat covers the monitor, opening Battle.net temporarily selects a smaller supported display mode so the login and channel controls are readable. Leaving Battle.net restores the previous display mode.
+
 ## Uninstall on Windows
 
 Close Combat, open the extracted release folder and double click **uninstall_remaster.bat**. Choose the same Combat folder you used to install. The uninstaller restores backed up originals and removes files the installer added. It keeps your saves, later edits and backups.
@@ -22,7 +24,7 @@ Version 1.0.3 recorded only the files it replaced. For those installations, the 
 
 ## Build the renderer
 
-The repository and the release zip include the mod source. The four integration edits are a patch against cnc-ddraw commit `49b5f808e68b950f7ba14384060c099b5396dc78`. The additional C sources and headers are under `renderer/src`. Run the following from this source directory in a Linux shell with Git, GNU Make and the 32 bit MinGW GCC and binutils toolchain installed.
+The repository and the release zip include the mod source. The integration edits are a patch against cnc-ddraw commit `49b5f808e68b950f7ba14384060c099b5396dc78`. The additional C sources and headers are under `renderer/src`. Run the following from this source directory in a Linux shell with Git, GNU Make and the 32 bit MinGW GCC and binutils toolchain installed.
 
 ```sh
 git clone https://github.com/FunkyFr3sh/cnc-ddraw.git cnc
