@@ -5,6 +5,7 @@
 #include "dd.h"
 #include "hook.h"
 #include "bnet_hd.h"
+#include "war2_hand.h"
 
 
 /* Storm owns the real controls, focus and network state. Keep its window
@@ -68,20 +69,23 @@ BOOL bnet_hd_draw_gl(int width, int height)
 }
 static UINT_PTR timer;
 
-/* The OS pointer is normally visible over the game. A hidden pointer has
- * no pixels in a redirected dialog DC, so supply it in the lobby frame. */
-static void draw_hidden_pointer(void)
-{
-    CURSORINFO cursor = { .cbSize = sizeof(cursor) };
-    HWND foreground = GetForegroundWindow();
-    if (foreground != view && !storm(GetAncestor(foreground, GA_ROOT))) return;
-    if (!real_GetCursorInfo(&cursor) || ((cursor.flags & CURSOR_SHOWING) && cursor.hCursor)) return;
+static HCURSOR hand;
+static HCURSOR saved_cursor;
+static unsigned visibility_increments;
 
-    POINT position = cursor.ptScreenPos;
-    if (!bnet_hd_cursor(&position) || position.x < 0 || position.x >= 640 ||
-        position.y < 0 || position.y >= 480) return;
-    DrawIconEx(canvas, position.x, position.y, LoadCursor(NULL, IDC_ARROW),
-        16, 16, 0, NULL, DI_NORMAL);
+BOOL bnet_hd_show_hand(void)
+{
+    if (!view || !hand) return FALSE;
+    if (GetCursor() != hand) real_SetCursor(hand);
+    CURSORINFO info = { .cbSize = sizeof(info) };
+    if (real_GetCursorInfo(&info) && !(info.flags & CURSOR_SHOWING) && !(info.flags & CURSOR_SUPPRESSED)) {
+        int count;
+        do {
+            count = real_ShowCursor(TRUE);
+            ++visibility_increments;
+        } while (count < 0);
+    }
+    return TRUE;
 }
 
 static void CALLBACK present(HWND game, UINT message, UINT_PTR id, DWORD tick)
@@ -101,7 +105,19 @@ static void CALLBACK present(HWND game, UINT message, UINT_PTR id, DWORD tick)
             ReleaseDC(dialog, source);
         }
     }
-    draw_hidden_pointer();
+    /* A dialog may reset its cursor when it takes focus without a mouse move. */
+    HWND foreground = GetForegroundWindow();
+    POINT point;
+    if ((foreground == view || storm(GetAncestor(foreground, GA_ROOT))) &&
+        real_GetCursorPos(&point)) {
+        HWND under = real_WindowFromPoint(point);
+        if (under == view || storm(GetAncestor(under, GA_ROOT))) {
+            RECT client;
+            if (real_GetClientRect(view, &client) && real_ScreenToClient(view, &point) &&
+                PtInRect(&client, point))
+                bnet_hd_show_hand();
+        }
+    }
     GdiFlush();
     if (use_game_output) {
         /* GDI reserves the fourth byte. Present an opaque game frame. */
@@ -139,6 +155,10 @@ BOOL bnet_hd_begin(HWND game)
     bitmap = CreateDIBSection(canvas, &info, DIB_RGB_COLORS, (void **)&pixels, NULL, 0);
     if (!canvas || !bitmap) { bnet_hd_end(); return FALSE; }
     old_bitmap = SelectObject(canvas, bitmap);
+    saved_cursor = GetCursor();
+    hand = (HCURSOR)CreateIconFromResourceEx((PBYTE)war2_hand_resource,
+        sizeof(war2_hand_resource), FALSE, 0x00030000, GetSystemMetrics(SM_CXCURSOR),
+        GetSystemMetrics(SM_CYCURSOR), LR_DEFAULTCOLOR);
     view = game;
     timer = SetTimer(NULL, 0, 33, present);
     if (!timer) { bnet_hd_end(); return FALSE; }
@@ -158,6 +178,7 @@ static LRESULT CALLBACK route_source_input(int code, WPARAM removed, LPARAM arg)
     if (code==HC_ACTION && removed==PM_REMOVE && view && m->hwnd &&
         m->message>=WM_MOUSEFIRST && m->message<=WM_MOUSELAST &&
         (m->hwnd==view || storm(GetAncestor(m->hwnd,GA_ROOT)))) {
+        bnet_hd_show_hand();
         BOOL wheel=m->message==WM_MOUSEWHEEL || m->message==WM_MOUSEHWHEEL;
         POINT p={GET_X_LPARAM(m->lParam),GET_Y_LPARAM(m->lParam)};
         if (!wheel) real_ClientToScreen(m->hwnd,&p);
@@ -204,6 +225,15 @@ void bnet_hd_end(void)
     if (timer) KillTimer(NULL, timer);
     timer = 0;
     view = NULL;
+    if (hand) {
+        if (GetCursor() == hand) real_SetCursor(saved_cursor);
+        while (visibility_increments) {
+            real_ShowCursor(FALSE);
+            --visibility_increments;
+        }
+        DestroyCursor(hand);
+        hand = NULL;
+    }
     if (old_bitmap) SelectObject(canvas, old_bitmap);
     if (bitmap) DeleteObject(bitmap);
     if (canvas) DeleteDC(canvas);

@@ -3,6 +3,7 @@
 #include <windows.h>
 BOOL bnet_hd_cursor(POINT *screen);
 HWND bnet_hd_window_at(POINT native);
+BOOL bnet_hd_show_hand(void);
 BOOL bnet_hd_active(void);
 BOOL bnet_hd_draw_gl(int width, int height);
 BOOL bnet_hd_begin(HWND game);
