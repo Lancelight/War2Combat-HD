@@ -135,7 +135,7 @@ index a7d7149..ad4d491 100644
          {
              cfg_save();
 diff --git a/src/ddsurface.c b/src/ddsurface.c
-index 8a8ceef..171d9d4 100644
+index 8a8ceef..a02ab8f 100644
 --- a/src/ddsurface.c
 +++ b/src/ddsurface.c
 @@ -4,6 +4,7 @@
@@ -162,8 +162,19 @@ index 8a8ceef..171d9d4 100644
              {
                  if (rc.bottom - rc.top == 479)
                      erase = TRUE;
+@@ -1241,7 +1245,9 @@ HRESULT dds_Unlock(IDirectDrawSurfaceImpl* This, LPRECT lpRect)
+             BOOL x = g_ddraw->ticks_limiter.use_blt_or_flip;
+ 
+             DDBLTFX fx = { .dwFillColor = 0xFE };
+-            IDirectDrawSurface_Blt(This, NULL, NULL, NULL, DDBLT_COLORFILL, &fx);
++            /* Only the native dialog area uses the transparency key. */
++            RECT dialog_area = { 0, 0, min(This->width, 640), min(This->height, 480) };
++            IDirectDrawSurface_Blt(This, hd ? &dialog_area : NULL, NULL, NULL, DDBLT_COLORFILL, &fx);
+ 
+             g_ddraw->ticks_limiter.use_blt_or_flip = x;
+         }
 diff --git a/src/render_ogl.c b/src/render_ogl.c
-index 87c6b1e..76cb6c8 100644
+index 87c6b1e..36625a0 100644
 --- a/src/render_ogl.c
 +++ b/src/render_ogl.c
 @@ -1,4 +1,5 @@
@@ -248,20 +259,21 @@ index 87c6b1e..76cb6c8 100644
  
      glViewport(
          g_ddraw->render.viewport.x, g_ddraw->render.viewport.y,
-@@ -578,6 +613,12 @@ static void ogl_render()
+@@ -578,6 +613,13 @@ static void ogl_render()
      while (g_ogl.use_opengl && g_ddraw->render.run &&
          (g_ddraw->render.minfps < 0 || WaitForSingleObject(g_ddraw->render.sem, timeout) != WAIT_FAILED))
      {
-+        /* DWM presents the Battle.net dialogs. Leave surface updates pending
-+         * for the first gameplay frame after the lobby closes. */
++        /* Leave gameplay uploads pending while presenting the native dialog. */
 +        if (g_ddraw->bnet_active && bnet_hd_active()) {
++            if (bnet_hd_draw_gl(g_ddraw->render.width, g_ddraw->render.height))
++                SwapBuffers(g_ddraw->render.hdc);
 +            Sleep(10);
 +            continue;
 +        }
  #if _DEBUG
          dbg_draw_frame_info_start();
  #endif
-@@ -588,6 +629,7 @@ static void ogl_render()
+@@ -588,6 +630,7 @@ static void ogl_render()
          static int tex_index = 0, pal_index = 0;
  
          BOOL scale_changed = FALSE;
@@ -269,7 +281,7 @@ index 87c6b1e..76cb6c8 100644
  
          if (InterlockedExchange(&g_ddraw->render.clear_screen, FALSE))
              clear_count = 10;
-@@ -639,6 +681,17 @@ static void ogl_render()
+@@ -639,6 +682,17 @@ static void ogl_render()
  
              if (InterlockedExchange(&g_ddraw->render.surface_updated, FALSE) || g_ddraw->render.minfps == -2)
              {
@@ -287,7 +299,7 @@ index 87c6b1e..76cb6c8 100644
                  if (++tex_index >= TEXTURE_COUNT)
                      tex_index = 0;
  
-@@ -656,7 +709,7 @@ static void ogl_render()
+@@ -656,7 +710,7 @@ static void ogl_render()
                      g_ddraw->height,
                      g_ogl.surface_format,
                      g_ogl.surface_type,
@@ -296,7 +308,7 @@ index 87c6b1e..76cb6c8 100644
  
                  if (g_ogl.adjust_alignment)
                      glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-@@ -704,6 +757,13 @@ static void ogl_render()
+@@ -704,6 +758,13 @@ static void ogl_render()
          }
  
          LeaveCriticalSection(&g_ddraw->cs);
@@ -310,7 +322,7 @@ index 87c6b1e..76cb6c8 100644
  
          if (g_ddraw->wine)
          {
-@@ -777,9 +837,7 @@ static void ogl_render()
+@@ -777,9 +838,7 @@ static void ogl_render()
  
              glBindFramebuffer(GL_FRAMEBUFFER, 0);
  
@@ -321,7 +333,7 @@ index 87c6b1e..76cb6c8 100644
              if (g_ddraw->child_window_exists)
              {
                  glViewport(0, g_ddraw->render.height - g_ddraw->height, g_ddraw->width, g_ddraw->height);
-@@ -796,6 +854,9 @@ static void ogl_render()
+@@ -796,6 +855,9 @@ static void ogl_render()
              /* apply filter */
  
              glUseProgram(g_ogl.scale_program);
@@ -331,7 +343,7 @@ index 87c6b1e..76cb6c8 100644
              glActiveTexture(GL_TEXTURE0);
              glBindTexture(GL_TEXTURE_2D, g_ogl.frame_buffer_tex_id);
  
-@@ -803,9 +864,11 @@ static void ogl_render()
+@@ -803,9 +865,11 @@ static void ogl_render()
              if (g_ogl.frame_count_uni_loc != -1)
                  glUniform1i(g_ogl.frame_count_uni_loc, frames++);
  
@@ -343,7 +355,7 @@ index 87c6b1e..76cb6c8 100644
          }
          else if (g_oglu_got_version3 && g_ogl.main_program)
          {
-@@ -823,10 +886,12 @@ static void ogl_render()
+@@ -823,10 +887,12 @@ static void ogl_render()
              glEnd();
          }
  
@@ -360,7 +372,7 @@ index 87c6b1e..76cb6c8 100644
  
  #if _DEBUG
          dbg_draw_frame_info_end();
-@@ -837,6 +902,7 @@ static void ogl_render()
+@@ -837,6 +903,7 @@ static void ogl_render()
  
      if (g_ddraw->vhack)
          InterlockedExchange(&g_ddraw->upscale_hack_active, FALSE);
@@ -387,7 +399,7 @@ index db2dd5d..a74ef7f 100644
          return;
  
 diff --git a/src/winapi_hooks.c b/src/winapi_hooks.c
-index 7231cf9..07247a4 100644
+index 7231cf9..48e157e 100644
 --- a/src/winapi_hooks.c
 +++ b/src/winapi_hooks.c
 @@ -1,6 +1,7 @@
@@ -410,7 +422,7 @@ index 7231cf9..07247a4 100644
      realpt.x = pt.x;
      realpt.y = pt.y;
  
-@@ -581,21 +587,29 @@ HMODULE WINAPI fake_LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, DWORD dw
+@@ -581,21 +587,35 @@ HMODULE WINAPI fake_LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, DWORD dw
      return hmod;
  }
  
@@ -438,6 +450,12 @@ index 7231cf9..07247a4 100644
              g_ddraw->bnet_active = FALSE;
 +            BOOL hd = bnet_hd_active();
 +            bnet_hd_end();
++            if (hd) {
++                InterlockedExchange(&g_ddraw->render.palette_updated, TRUE);
++                InterlockedExchange(&g_ddraw->render.surface_updated, TRUE);
++                RedrawWindow(g_ddraw->hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN);
++                ReleaseSemaphore(g_ddraw->render.sem, 1, NULL);
++            }
              SetFocus(g_ddraw->hwnd);
              mouse_lock();
  
@@ -446,7 +464,7 @@ index 7231cf9..07247a4 100644
              {
                  g_ddraw->bnet_pos.x = g_ddraw->bnet_pos.y = 0;
                  real_ClientToScreen(g_ddraw->hwnd, &g_ddraw->bnet_pos);
-@@ -619,6 +633,13 @@ BOOL WINAPI fake_DestroyWindow(HWND hWnd)
+@@ -619,6 +639,13 @@ BOOL WINAPI fake_DestroyWindow(HWND hWnd)
          }
      }
  
@@ -460,7 +478,7 @@ index 7231cf9..07247a4 100644
      return result;
  }
  
-@@ -636,31 +657,34 @@ HWND WINAPI fake_CreateWindowExA(
+@@ -636,31 +663,34 @@ HWND WINAPI fake_CreateWindowExA(
      {
          if (!g_ddraw->bnet_active)
          {
@@ -513,7 +531,7 @@ index 7231cf9..07247a4 100644
              g_ddraw->bnet_active = TRUE;
              mouse_unlock();
          }
-@@ -674,7 +698,7 @@ HWND WINAPI fake_CreateWindowExA(
+@@ -674,7 +704,7 @@ HWND WINAPI fake_CreateWindowExA(
          dwStyle |= WS_CLIPCHILDREN;
      }
  
@@ -522,7 +540,7 @@ index 7231cf9..07247a4 100644
          dwExStyle,
          lpClassName,
          lpWindowName,
-@@ -687,6 +711,11 @@ HWND WINAPI fake_CreateWindowExA(
+@@ -687,6 +717,11 @@ HWND WINAPI fake_CreateWindowExA(
          hMenu,
          hInstance,
          lpParam);

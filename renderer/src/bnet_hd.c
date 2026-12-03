@@ -53,6 +53,18 @@ static HGDIOBJ old_bitmap;
 static BYTE *pixels;
 static BYTE previous[640 * 480 * 4];
 static BOOL presented;
+static BOOL use_game_output;
+BOOL output_supports_lobby(void);
+void output_lobby(const BYTE *, int, int);
+
+BOOL bnet_hd_draw_gl(int width, int height)
+{
+    EnterCriticalSection(&g_ddraw->cs);
+    BOOL ready = use_game_output && presented && output_supports_lobby();
+    if (ready) output_lobby(previous, width, height);
+    LeaveCriticalSection(&g_ddraw->cs);
+    return ready;
+}
 static UINT_PTR timer;
 
 static void CALLBACK present(HWND game, UINT message, UINT_PTR id, DWORD tick)
@@ -73,6 +85,18 @@ static void CALLBACK present(HWND game, UINT message, UINT_PTR id, DWORD tick)
         }
     }
     GdiFlush();
+    if (use_game_output) {
+        /* GDI reserves the fourth byte. Present an opaque game frame. */
+        for (size_t i = 3; i < sizeof(previous); i += 4) pixels[i] = 255;
+        if (!presented || memcmp(previous, pixels, sizeof(previous))) {
+            EnterCriticalSection(&g_ddraw->cs);
+            memcpy(previous, pixels, sizeof(previous));
+            presented = TRUE;
+            LeaveCriticalSection(&g_ddraw->cs);
+            ReleaseSemaphore(g_ddraw->render.sem, 1, NULL);
+        }
+        return;
+    }
     if ((!presented || memcmp(previous, pixels, sizeof(previous))) && lobby_visual_present(pixels)) {
         memcpy(previous, pixels, sizeof(previous));
         presented = TRUE;
@@ -84,7 +108,8 @@ BOOL bnet_hd_active(void) { return view != NULL; }
 BOOL bnet_hd_begin(HWND game)
 {
     if (!real_GetClientRect(game,&viewport) || viewport.right<1280 || viewport.bottom<720) return FALSE;
-    if (!lobby_visual_begin(game,viewport.right,viewport.bottom)) return FALSE;
+    use_game_output = output_supports_lobby();
+    if (!use_game_output && !lobby_visual_begin(game,viewport.right,viewport.bottom)) return FALSE;
     canvas = CreateCompatibleDC(NULL);
     BITMAPINFO info = {0};
     info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
@@ -169,7 +194,12 @@ void bnet_hd_end(void)
     canvas = NULL;
     pixels = NULL;
     old_bitmap = NULL;
-    presented = FALSE;
+    if (use_game_output) {
+        EnterCriticalSection(&g_ddraw->cs);
+        use_game_output = FALSE;
+        presented = FALSE;
+        LeaveCriticalSection(&g_ddraw->cs);
+    } else presented = FALSE;
     if (input_filter) { UnhookWindowsHookEx(input_filter);input_filter=NULL; }
     lobby_visual_end();
 }
