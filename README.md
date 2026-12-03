@@ -14,7 +14,7 @@ This graphics mod adds Classic and Remastered modes to the Game Menu in Warcraft
 
 The installer checks the game executable and the extracted files, backs up files it replaces, and enables Combat’s existing cursor plugin if available. It also recognizes an existing installation of this mod. If it detects a custom menu patch, it asks you to use a clean Combat installation.
 
-The 4K profile uses a 3840 by 2160 game window for menus, Battle.net and gameplay. Alt+Enter switches between borderless fullscreen and a framed window. Battle.net scales the native dialog pixels inside the game window.
+The 4K profile uses a 3840 by 2160 game window for menus, Battle.net and gameplay. Alt+Enter switches between borderless fullscreen and a framed window. This fixes Battle.net lobby display and cursor problems on 4K screens. The original login and lobby controls stretch to fill the game window while Windows keeps its desktop resolution. The lobby uses the original War2 hand as a native Windows cursor, so the pointer moves independently of the lobby redraw.
 
 ## Uninstall on Windows
 
