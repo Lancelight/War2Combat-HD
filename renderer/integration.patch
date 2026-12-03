@@ -1,16 +1,47 @@
 diff --git a/Makefile b/Makefile
-index 7889b8e..2a57f4a 100644
+index 7889b8e..6b0efc4 100644
 --- a/Makefile
 +++ b/Makefile
-@@ -5,7 +5,7 @@ LDFLAGS   = -Iinc -Wall -Wl,--enable-stdcall-fixup -s
+@@ -3,9 +3,9 @@
+ WINDRES  ?= windres
+ LDFLAGS   = -Iinc -Wall -Wl,--enable-stdcall-fixup -s
  CFLAGS    = -std=c99
- LIBS      = -lgdi32 -lwinmm -lpsapi -ldbghelp -lole32
+-LIBS      = -lgdi32 -lwinmm -lpsapi -ldbghelp -lole32
++LIBS      = -ld3d11 -ldcomp -ldwmapi -lgdi32 -lwinmm -lpsapi -ldbghelp -lole32
  
 -FILES = src/IDirect3D/IDirect3D.c \
-+FILES = src/sprite_modes.c src/graphics_menu.c src/world.c src/output.c src/human_sidebar_and_footmen.c src/IDirect3D/IDirect3D.c \
++FILES = lobby_visual.o src/bnet_hd.c src/sprite_modes.c src/graphics_menu.c src/world.c src/output.c src/human_sidebar_and_footmen.c src/IDirect3D/IDirect3D.c \
          src/IDirect3D/IDirect3D2.c \
          src/IDirect3D/IDirect3D3.c \
          src/IDirect3D/IDirect3D7.c \
+@@ -36,10 +36,13 @@ FILES = src/IDirect3D/IDirect3D.c \
+         src/fps_limiter.c \
+         src/opengl_utils.c
+ 
+-all:
++all: lobby_visual.o
+ 	$(WINDRES) -J rc ddraw.rc ddraw.rc.o
+ 	$(CC) $(CFLAGS) $(LDFLAGS) -shared -o ddraw.dll $(FILES) ddraw.def ddraw.rc.o $(LIBS)
+ #	$(CC) $(CFLAGS) $(LDFLAGS) -nostdlib -shared -o ddraw.dll $(FILES) ddraw.def ddraw.rc.o $(LIBS) -lkernel32 -luser32 -lmsvcrt
+ 
+ clean:
+-	$(RM) ddraw.dll ddraw.rc.o
++	$(RM) ddraw.dll ddraw.rc.o lobby_visual.o
++
++lobby_visual.o: src/lobby_visual.cpp
++	$(CXX) -O2 -fno-exceptions -fno-rtti -c $< -o $@
+diff --git a/inc/config.h b/inc/config.h
+index f70523c..125b8b7 100644
+--- a/inc/config.h
++++ b/inc/config.h
+@@ -13,6 +13,7 @@ typedef struct CNCDDRAWCONFIG
+     char game_path[MAX_PATH];
+     char process_file_name[MAX_PATH];
+     int save_settings;
++    BOOL fixed_4k;
+ 
+ } CNCDDRAWCONFIG;
+ 
 diff --git a/inc/dllmain.h b/inc/dllmain.h
 index f23fef6..76d25f3 100644
 --- a/inc/dllmain.h
@@ -32,43 +63,116 @@ index f23fef6..76d25f3 100644
  typedef HRESULT(__stdcall* SETPROCESSDPIAWERENESSPROC)(PROCESS_DPI_AWARENESS);
  typedef BOOL(__stdcall* SETPROCESSDPIAWAREPROC)();
  typedef BOOL(__stdcall* SETPROCESSDPIAWARENESSCONTEXTPROC)(DPI_AWARENESS_CONTEXT);
-diff --git a/inc/winapi_hooks.h b/inc/winapi_hooks.h
-index 3b4ca4c..b2f94c3 100644
---- a/inc/winapi_hooks.h
-+++ b/inc/winapi_hooks.h
-@@ -5,6 +5,7 @@
- #include <windows.h>
+diff --git a/src/config.c b/src/config.c
+index 2112bcc..7cf7f0d 100644
+--- a/src/config.c
++++ b/src/config.c
+@@ -112,6 +112,16 @@ void cfg_load()
+         g_config.window_rect.left = g_config.window_rect.top = -32000;
+     }
  
- 
-+void bnet_restore_display(void);
- BOOL WINAPI fake_GetCursorPos(LPPOINT lpPoint);
- BOOL WINAPI fake_ClipCursor(const RECT* lpRect);
- int WINAPI fake_ShowCursor(BOOL bShow);
++    g_config.fixed_4k = g_config.window_rect.right == 3840 && g_config.window_rect.bottom == 2160;
++    if (g_config.fixed_4k)
++    {
++        if (g_ddraw->fullscreen || !g_ddraw->windowed)
++            g_ddraw->border = FALSE;
++        g_ddraw->windowed = TRUE;
++        g_ddraw->fullscreen = FALSE;
++        g_ddraw->resizable = FALSE;
++    }
++
+     if (cfg_get_bool("singlecpu", TRUE))
+     {
+         SetProcessAffinityMask(GetCurrentProcess(), 1);
 diff --git a/src/dd.c b/src/dd.c
-index a7d7149..88daab8 100644
+index a7d7149..ad4d491 100644
 --- a/src/dd.c
 +++ b/src/dd.c
 @@ -3,6 +3,7 @@
  #include "IDirectDraw.h"
  #include "dd.h"
  #include "hook.h"
-+#include "winapi_hooks.h"
++#include "bnet_hd.h"
  #include "config.h"
  #include "mouse.h"
  #include "wndproc.h"
-@@ -943,6 +944,7 @@ ULONG dd_Release()
+@@ -398,7 +399,8 @@ HRESULT dd_SetDisplayMode(DWORD dwWidth, DWORD dwHeight, DWORD dwBPP, DWORD dwFl
+ 
+     if (!g_ddraw->mode.dmPelsWidth)
+     {
+-        ChangeDisplaySettings(NULL, 0);
++        if (!g_ddraw->windowed)
++            ChangeDisplaySettings(NULL, 0);
+ 
+         g_ddraw->mode.dmSize = sizeof(DEVMODE);
+         g_ddraw->mode.dmDriverExtra = 0;
+@@ -697,7 +699,19 @@ HRESULT dd_SetDisplayMode(DWORD dwWidth, DWORD dwHeight, DWORD dwBPP, DWORD dwFl
+ 
+         RECT dst = { x, y, g_ddraw->render.width + x, g_ddraw->render.height + y };
+ 
++        if (g_config.fixed_4k && border)
++            real_SetWindowLongA(g_ddraw->hwnd, GWL_STYLE, GetWindowLong(g_ddraw->hwnd, GWL_STYLE) & ~WS_THICKFRAME);
++
+         AdjustWindowRect(&dst, GetWindowLong(g_ddraw->hwnd, GWL_STYLE), FALSE);
++        if (g_config.fixed_4k) {
++            MONITORINFO monitor = { .cbSize = sizeof(monitor) };
++            if (GetMonitorInfo(MonitorFromWindow(g_ddraw->hwnd, MONITOR_DEFAULTTONEAREST), &monitor)) {
++                if (!border)
++                    OffsetRect(&dst, monitor.rcMonitor.left - dst.left, monitor.rcMonitor.top - dst.top);
++                else if (dst.top < monitor.rcWork.top)
++                    OffsetRect(&dst, 0, monitor.rcWork.top - dst.top);
++            }
++        }
+         real_SetWindowPos(g_ddraw->hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED);
+         real_MoveWindow(g_ddraw->hwnd, dst.left, dst.top, (dst.right - dst.left), (dst.bottom - dst.top), TRUE);
+ 
+@@ -943,6 +957,7 @@ ULONG dd_Release()
  
      if (g_ddraw->ref == 0)
      {
-+        bnet_restore_display();
++        bnet_hd_end();
          if (g_ddraw->bpp)
          {
              cfg_save();
+diff --git a/src/ddsurface.c b/src/ddsurface.c
+index 8a8ceef..171d9d4 100644
+--- a/src/ddsurface.c
++++ b/src/ddsurface.c
+@@ -4,6 +4,7 @@
+ #include "dd.h"
+ #include "hook.h"
+ #include "ddsurface.h"
++#include "bnet_hd.h"
+ #include "mouse.h"
+ #include "scale_pattern.h"
+ #include "IDirectDrawSurface.h"
+@@ -1206,11 +1207,14 @@ HRESULT dds_Unlock(IDirectDrawSurfaceImpl* This, LPRECT lpRect)
+         GetDIBColorTable(primary_dc, 0xFE, 1, &quad);
+         COLORREF color = RGB(quad.rgbRed, quad.rgbGreen, quad.rgbBlue);
+         BOOL erase = FALSE;
++        BOOL hd = bnet_hd_active();
+ 
+         do
+         {
+             RECT rc;
+-            if (fake_GetWindowRect(hwnd, &rc))
++            DWORD pid = 0;
++            if (hd) GetWindowThreadProcessId(hwnd, &pid);
++            if ((!hd || pid == GetCurrentProcessId()) && fake_GetWindowRect(hwnd, &rc))
+             {
+                 if (rc.bottom - rc.top == 479)
+                     erase = TRUE;
 diff --git a/src/render_ogl.c b/src/render_ogl.c
-index 87c6b1e..265adff 100644
+index 87c6b1e..76cb6c8 100644
 --- a/src/render_ogl.c
 +++ b/src/render_ogl.c
-@@ -8,10 +8,22 @@
+@@ -1,4 +1,5 @@
+ #include <windows.h>
++#include "bnet_hd.h"
+ #include <stdio.h>
+ #include "config.h"
+ #include "fps_limiter.h"
+@@ -8,10 +9,22 @@
  #include "openglshader.h"
  #include "render_gdi.h"
  #include "render_ogl.h"
@@ -91,7 +195,7 @@ index 87c6b1e..265adff 100644
  static HGLRC ogl_create_core_context(HDC hdc);
  static HGLRC ogl_create_context(HDC hdc);
  static void ogl_build_programs();
-@@ -51,7 +63,15 @@ DWORD WINAPI ogl_render_main(void)
+@@ -51,7 +64,15 @@ DWORD WINAPI ogl_render_main(void)
          g_ogl.got_error = g_ogl.got_error || glGetError() != GL_NO_ERROR;
          g_ogl.use_opengl = (g_ogl.main_program || g_ddraw->bpp == 16 || g_ddraw->bpp == 32) && !g_ogl.got_error;
  
@@ -107,7 +211,7 @@ index 87c6b1e..265adff 100644
  
          ogl_delete_context(g_ogl.context);
      }
-@@ -78,7 +98,17 @@ static HGLRC ogl_create_core_context(HDC hdc)
+@@ -78,7 +99,17 @@ static HGLRC ogl_create_core_context(HDC hdc)
          WGL_CONTEXT_PROFILE_MASK_ARB, WGL_CONTEXT_CORE_PROFILE_BIT_ARB,
          0 };
  
@@ -126,7 +230,7 @@ index 87c6b1e..265adff 100644
      BOOL made_current = context && xwglMakeCurrent(hdc, context);
  
      if (made_current)
-@@ -407,6 +437,7 @@ static void ogl_init_scale_program()
+@@ -407,6 +438,7 @@ static void ogl_init_scale_program()
  
      glUseProgram(g_ogl.scale_program);
  
@@ -134,7 +238,7 @@ index 87c6b1e..265adff 100644
      GLint vertex_coord_attr_loc = glGetAttribLocation(g_ogl.scale_program, "VertexCoord");
      g_ogl.scale_tex_coord_attr_loc = glGetAttribLocation(g_ogl.scale_program, "TexCoord");
      g_ogl.frame_count_uni_loc = glGetUniformLocation(g_ogl.scale_program, "FrameCount");
-@@ -559,6 +590,9 @@ static void ogl_render()
+@@ -559,6 +591,9 @@ static void ogl_render()
  {
      BOOL needs_update = FALSE;
      LONG clear_count = 0;
@@ -144,7 +248,20 @@ index 87c6b1e..265adff 100644
  
      glViewport(
          g_ddraw->render.viewport.x, g_ddraw->render.viewport.y,
-@@ -588,6 +622,7 @@ static void ogl_render()
+@@ -578,6 +613,12 @@ static void ogl_render()
+     while (g_ogl.use_opengl && g_ddraw->render.run &&
+         (g_ddraw->render.minfps < 0 || WaitForSingleObject(g_ddraw->render.sem, timeout) != WAIT_FAILED))
+     {
++        /* DWM presents the Battle.net dialogs. Leave surface updates pending
++         * for the first gameplay frame after the lobby closes. */
++        if (g_ddraw->bnet_active && bnet_hd_active()) {
++            Sleep(10);
++            continue;
++        }
+ #if _DEBUG
+         dbg_draw_frame_info_start();
+ #endif
+@@ -588,6 +629,7 @@ static void ogl_render()
          static int tex_index = 0, pal_index = 0;
  
          BOOL scale_changed = FALSE;
@@ -152,7 +269,7 @@ index 87c6b1e..265adff 100644
  
          if (InterlockedExchange(&g_ddraw->render.clear_screen, FALSE))
              clear_count = 10;
-@@ -639,6 +674,17 @@ static void ogl_render()
+@@ -639,6 +681,17 @@ static void ogl_render()
  
              if (InterlockedExchange(&g_ddraw->render.surface_updated, FALSE) || g_ddraw->render.minfps == -2)
              {
@@ -170,7 +287,7 @@ index 87c6b1e..265adff 100644
                  if (++tex_index >= TEXTURE_COUNT)
                      tex_index = 0;
  
-@@ -656,7 +702,7 @@ static void ogl_render()
+@@ -656,7 +709,7 @@ static void ogl_render()
                      g_ddraw->height,
                      g_ogl.surface_format,
                      g_ogl.surface_type,
@@ -179,7 +296,7 @@ index 87c6b1e..265adff 100644
  
                  if (g_ogl.adjust_alignment)
                      glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-@@ -704,6 +750,13 @@ static void ogl_render()
+@@ -704,6 +757,13 @@ static void ogl_render()
          }
  
          LeaveCriticalSection(&g_ddraw->cs);
@@ -193,7 +310,7 @@ index 87c6b1e..265adff 100644
  
          if (g_ddraw->wine)
          {
-@@ -777,9 +830,7 @@ static void ogl_render()
+@@ -777,9 +837,7 @@ static void ogl_render()
  
              glBindFramebuffer(GL_FRAMEBUFFER, 0);
  
@@ -204,7 +321,7 @@ index 87c6b1e..265adff 100644
              if (g_ddraw->child_window_exists)
              {
                  glViewport(0, g_ddraw->render.height - g_ddraw->height, g_ddraw->width, g_ddraw->height);
-@@ -796,6 +847,9 @@ static void ogl_render()
+@@ -796,6 +854,9 @@ static void ogl_render()
              /* apply filter */
  
              glUseProgram(g_ogl.scale_program);
@@ -214,7 +331,7 @@ index 87c6b1e..265adff 100644
              glActiveTexture(GL_TEXTURE0);
              glBindTexture(GL_TEXTURE_2D, g_ogl.frame_buffer_tex_id);
  
-@@ -803,9 +857,11 @@ static void ogl_render()
+@@ -803,9 +864,11 @@ static void ogl_render()
              if (g_ogl.frame_count_uni_loc != -1)
                  glUniform1i(g_ogl.frame_count_uni_loc, frames++);
  
@@ -226,7 +343,24 @@ index 87c6b1e..265adff 100644
          }
          else if (g_oglu_got_version3 && g_ogl.main_program)
          {
-@@ -837,6 +893,7 @@ static void ogl_render()
+@@ -823,10 +886,12 @@ static void ogl_render()
+             glEnd();
+         }
+ 
+-        if (g_ddraw->bnet_active)
+-            glClear(GL_COLOR_BUFFER_BIT);
+-
+-        SwapBuffers(g_ddraw->render.hdc);
++        if (!(g_ddraw->bnet_active && bnet_hd_active()))
++        {
++            if (g_ddraw->bnet_active)
++                glClear(GL_COLOR_BUFFER_BIT);
++            SwapBuffers(g_ddraw->render.hdc);
++        }
+ 
+ #if _DEBUG
+         dbg_draw_frame_info_end();
+@@ -837,6 +902,7 @@ static void ogl_render()
  
      if (g_ddraw->vhack)
          InterlockedExchange(&g_ddraw->upscale_hack_active, FALSE);
@@ -234,102 +368,62 @@ index 87c6b1e..265adff 100644
  }
  
  static void ogl_delete_context(HGLRC context)
+diff --git a/src/utils.c b/src/utils.c
+index db2dd5d..a74ef7f 100644
+--- a/src/utils.c
++++ b/src/utils.c
+@@ -276,6 +276,13 @@ void util_toggle_maximize()
+ 
+ void util_toggle_fullscreen()
+ {
++    if (g_config.fixed_4k)
++    {
++        g_ddraw->border = !g_ddraw->border;
++        dd_SetDisplayMode(g_ddraw->width, g_ddraw->height, g_ddraw->bpp, 0);
++        return;
++    }
++
+     if (g_ddraw->bnet_active)
+         return;
+ 
 diff --git a/src/winapi_hooks.c b/src/winapi_hooks.c
-index 7231cf9..6c6dd82 100644
+index 7231cf9..07247a4 100644
 --- a/src/winapi_hooks.c
 +++ b/src/winapi_hooks.c
 @@ -1,6 +1,7 @@
  #include <windows.h>
  #include <windowsx.h>
  #include <math.h>
-+#include <limits.h>
++#include "bnet_hd.h"
  #include "debug.h"
  #include "config.h"
  #include "dd.h"
-@@ -581,17 +582,96 @@ HMODULE WINAPI fake_LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, DWORD dw
+@@ -20,6 +21,11 @@ BOOL WINAPI fake_GetCursorPos(LPPOINT lpPoint)
+     if (!real_GetCursorPos(&pt) || !g_ddraw)
+         return FALSE;
+ 
++    if (bnet_hd_cursor(&pt)) {
++        if (lpPoint) *lpPoint=pt;
++        return TRUE;
++    }
++
+     realpt.x = pt.x;
+     realpt.y = pt.y;
+ 
+@@ -581,21 +587,29 @@ HMODULE WINAPI fake_LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, DWORD dw
      return hmod;
  }
  
 -BOOL WINAPI fake_DestroyWindow(HWND hWnd)
-+/* Storm paints its native dialogs in game pixels. A temporary monitor mode
-+ * scales both the artwork and Windows input using the same coordinates. */
-+static char bnet_device[CCHDEVICENAME];
-+static DEVMODEA bnet_original_mode;
-+
-+void bnet_restore_display(void)
++static void bnet_finish_if_closed(HWND hWnd)
  {
 -    BOOL result = real_DestroyWindow(hWnd);
-+    if (bnet_device[0] &&
-+        (ChangeDisplaySettingsExA(bnet_device, &bnet_original_mode, NULL, 0, NULL) == DISP_CHANGE_SUCCESSFUL ||
-+         ChangeDisplaySettingsExA(bnet_device, NULL, NULL, 0, NULL) == DISP_CHANGE_SUCCESSFUL))
-+        bnet_device[0] = 0;
-+}
-+
-+static BOOL bnet_fit_monitor(int *x, int *y)
-+{
-+    MONITORINFOEXA monitor = { 0 };
-+    monitor.cbSize = sizeof(monitor);
-+    HMONITOR handle = MonitorFromWindow(g_ddraw->hwnd, MONITOR_DEFAULTTONEAREST);
-+    DEVMODEA original = { 0 }, best = { 0 }, mode = { 0 };
-+    original.dmSize = mode.dmSize = sizeof(mode);
-+
-+    if (bnet_device[0] || !GetMonitorInfoA(handle, (MONITORINFO *)&monitor) ||
-+        !EnumDisplaySettingsExA(monitor.szDevice, ENUM_CURRENT_SETTINGS, &original, 0))
-+        return FALSE;
-+
-+    /* Only take over the display for a game that already covers the monitor. */
-+    RECT covered;
-+    if (!IntersectRect(&covered, &g_ddraw->bnet_win_rect, &monitor.rcMonitor) ||
-+        !EqualRect(&covered, &monitor.rcMonitor))
-+        return FALSE;
-+
-+    /* Storm uses the original dialog size even in widescreen gameplay. */
-+    const int dialog_width = 640, dialog_height = 480;
-+    /* Low resolution modes can be available even when enumeration hides them. */
-+    DEVMODEA native = original;
-+    native.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
-+    native.dmPelsWidth = dialog_width;
-+    native.dmPelsHeight = dialog_height;
-+    if (ChangeDisplaySettingsExA(monitor.szDevice, &native, NULL, CDS_TEST, NULL) == DISP_CHANGE_SUCCESSFUL)
-+        best = native;
-+
-+    BOOL exact = best.dmSize != 0;
-+    int best_score = INT_MAX;
-+    for (DWORD i = 0; !exact; ++i)
-+    {
-+        if (!EnumDisplaySettingsExA(monitor.szDevice, i, &mode, 0))
-+            break;
-+        if (mode.dmPelsWidth < dialog_width || mode.dmPelsHeight < dialog_height ||
-+            mode.dmPelsWidth > original.dmPelsWidth || mode.dmPelsHeight >= original.dmPelsHeight ||
-+            mode.dmBitsPerPel != original.dmBitsPerPel || mode.dmDisplayOrientation != original.dmDisplayOrientation ||
-+            (mode.dmDisplayFlags & DM_INTERLACED))
-+            continue;
-+
-+        int score = (mode.dmPelsWidth * mode.dmPelsHeight) +
-+            min(9, abs((int)mode.dmDisplayFrequency - (int)original.dmDisplayFrequency));
-+        if (score < best_score && ChangeDisplaySettingsExA(monitor.szDevice, &mode, NULL, CDS_TEST, NULL) == DISP_CHANGE_SUCCESSFUL)
-+        {
-+            best = mode;
-+            best_score = score;
-+        }
-+    }
- 
-+    if (!best.dmSize || ChangeDisplaySettingsExA(monitor.szDevice, &best, NULL, CDS_FULLSCREEN, NULL) != DISP_CHANGE_SUCCESSFUL)
-+        return FALSE;
-+
-+    bnet_original_mode = original;
-+    lstrcpynA(bnet_device, monitor.szDevice, sizeof(bnet_device));
-+    GetMonitorInfoA(handle, (MONITORINFO *)&monitor);
-+    *x = monitor.rcMonitor.left + ((int)best.dmPelsWidth - (int)dialog_width) / 2;
-+    *y = monitor.rcMonitor.top + ((int)best.dmPelsHeight - (int)dialog_height) / 2;
-+    return TRUE;
-+}
-+
-+static void bnet_finish_if_closed(HWND hWnd)
-+{
+-
      if (g_ddraw && g_ddraw->hwnd != hWnd && g_ddraw->bnet_active)
      {
-         RedrawWindow(NULL, NULL, NULL, RDW_ERASE | RDW_INVALIDATE | RDW_ALLCHILDREN);
+-        RedrawWindow(NULL, NULL, NULL, RDW_ERASE | RDW_INVALIDATE | RDW_ALLCHILDREN);
++        if (!bnet_hd_active() && !g_config.fixed_4k)
++            RedrawWindow(NULL, NULL, NULL, RDW_ERASE | RDW_INVALIDATE | RDW_ALLCHILDREN);
  
 -        if (!FindWindowEx(HWND_DESKTOP, NULL, "SDlgDialog", NULL))
 +        HWND dialog = NULL;
@@ -342,11 +436,17 @@ index 7231cf9..6c6dd82 100644
 +        }
          {
              g_ddraw->bnet_active = FALSE;
-+            bnet_restore_display();
++            BOOL hd = bnet_hd_active();
++            bnet_hd_end();
              SetFocus(g_ddraw->hwnd);
              mouse_lock();
  
-@@ -619,6 +699,13 @@ BOOL WINAPI fake_DestroyWindow(HWND hWnd)
+-            if (g_ddraw->windowed)
++            if (!hd && !g_config.fixed_4k && g_ddraw->windowed)
+             {
+                 g_ddraw->bnet_pos.x = g_ddraw->bnet_pos.y = 0;
+                 real_ClientToScreen(g_ddraw->hwnd, &g_ddraw->bnet_pos);
+@@ -619,6 +633,13 @@ BOOL WINAPI fake_DestroyWindow(HWND hWnd)
          }
      }
  
@@ -360,17 +460,60 @@ index 7231cf9..6c6dd82 100644
      return result;
  }
  
-@@ -658,6 +745,9 @@ HWND WINAPI fake_CreateWindowExA(
+@@ -636,31 +657,34 @@ HWND WINAPI fake_CreateWindowExA(
+     {
+         if (!g_ddraw->bnet_active)
+         {
+-            g_ddraw->bnet_was_upscaled = g_ddraw->fullscreen;
+-            g_ddraw->fullscreen = FALSE;
+-
+-            if (!g_ddraw->windowed && !g_ddraw->bnet_was_fullscreen)
++            if (!bnet_hd_begin(g_ddraw->hwnd) && !g_config.fixed_4k)
+             {
+-                int ws = g_config.window_state;
+-                util_toggle_fullscreen();
+-                g_config.window_state = ws;
+-                g_ddraw->bnet_was_fullscreen = TRUE;
+-            }
++                g_ddraw->bnet_was_upscaled = g_ddraw->fullscreen;
++                g_ddraw->fullscreen = FALSE;
  
-             UINT flags = width != g_ddraw->width || height != g_ddraw->height ? 0 : SWP_NOMOVE;
+-            real_GetClientRect(g_ddraw->hwnd, &g_ddraw->bnet_win_rect);
+-            real_MapWindowPoints(g_ddraw->hwnd, HWND_DESKTOP, (LPPOINT)&g_ddraw->bnet_win_rect, 2);
++                if (!g_ddraw->windowed && !g_ddraw->bnet_was_fullscreen)
++                {
++                    int ws = g_config.window_state;
++                    util_toggle_fullscreen();
++                    g_config.window_state = ws;
++                    g_ddraw->bnet_was_fullscreen = TRUE;
++                }
  
-+            if (bnet_fit_monitor(&x, &y))
-+                flags = 0;
+-            int width = g_ddraw->bnet_win_rect.right - g_ddraw->bnet_win_rect.left;
+-            int height = g_ddraw->bnet_win_rect.bottom - g_ddraw->bnet_win_rect.top;
++                real_GetClientRect(g_ddraw->hwnd, &g_ddraw->bnet_win_rect);
++                real_MapWindowPoints(g_ddraw->hwnd, HWND_DESKTOP, (LPPOINT)&g_ddraw->bnet_win_rect, 2);
+ 
+-            int x = g_ddraw->bnet_pos.x || g_ddraw->bnet_pos.y ? g_ddraw->bnet_pos.x : -32000;
+-            int y = g_ddraw->bnet_pos.x || g_ddraw->bnet_pos.y ? g_ddraw->bnet_pos.y : -32000;
++                int width = g_ddraw->bnet_win_rect.right - g_ddraw->bnet_win_rect.left;
++                int height = g_ddraw->bnet_win_rect.bottom - g_ddraw->bnet_win_rect.top;
+ 
+-            UINT flags = width != g_ddraw->width || height != g_ddraw->height ? 0 : SWP_NOMOVE;
++                int x = g_ddraw->bnet_pos.x || g_ddraw->bnet_pos.y ? g_ddraw->bnet_pos.x : -32000;
++                int y = g_ddraw->bnet_pos.x || g_ddraw->bnet_pos.y ? g_ddraw->bnet_pos.y : -32000;
+ 
+-            util_set_window_rect(x, y, g_ddraw->width, g_ddraw->height, flags);
+-            g_ddraw->resizable = FALSE;
++                UINT flags = width != g_ddraw->width || height != g_ddraw->height ? 0 : SWP_NOMOVE;
+ 
++                util_set_window_rect(x, y, g_ddraw->width, g_ddraw->height, flags);
++                g_ddraw->resizable = FALSE;
 +
-             util_set_window_rect(x, y, g_ddraw->width, g_ddraw->height, flags);
-             g_ddraw->resizable = FALSE;
- 
-@@ -674,7 +764,7 @@ HWND WINAPI fake_CreateWindowExA(
++            }
+             g_ddraw->bnet_active = TRUE;
+             mouse_unlock();
+         }
+@@ -674,7 +698,7 @@ HWND WINAPI fake_CreateWindowExA(
          dwStyle |= WS_CLIPCHILDREN;
      }
  
@@ -379,10 +522,12 @@ index 7231cf9..6c6dd82 100644
          dwExStyle,
          lpClassName,
          lpWindowName,
-@@ -687,6 +777,9 @@ HWND WINAPI fake_CreateWindowExA(
+@@ -687,6 +711,11 @@ HWND WINAPI fake_CreateWindowExA(
          hMenu,
          hInstance,
          lpParam);
++    if (created && HIWORD(lpClassName) && !_strcmpi(lpClassName, "SDlgDialog"))
++        bnet_hd_dialog(created);
 +    if (!created && HIWORD(lpClassName) && !_strcmpi(lpClassName, "SDlgDialog"))
 +        bnet_finish_if_closed(NULL);
 +    return created;

@@ -1,0 +1,9 @@
+#ifndef BNET_HD_H
+#define BNET_HD_H
+#include <windows.h>
+BOOL bnet_hd_cursor(POINT *screen);
+BOOL bnet_hd_active(void);
+BOOL bnet_hd_begin(HWND game);
+void bnet_hd_dialog(HWND dialog);
+void bnet_hd_end(void);
+#endif

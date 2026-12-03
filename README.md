@@ -14,7 +14,7 @@ This graphics mod adds Classic and Remastered modes to the Game Menu in Warcraft
 
 The installer checks the game executable and the extracted files, backs up files it replaces, and enables Combat’s existing cursor plugin if available. It also recognizes an existing installation of this mod. If it detects a custom menu patch, it asks you to use a clean Combat installation.
 
-When Combat covers the monitor, opening Battle.net requests the original 640 by 480 display mode so the display scales the complete login, lobby and Create Game dialogs. If the driver rejects that mode, Combat tries the smallest supported mode that fits the dialogs. Leaving Battle.net restores the previous display mode.
+The 4K profile uses a 3840 by 2160 game window for menus, Battle.net and gameplay. Alt+Enter switches between borderless fullscreen and a framed window. Battle.net scales the native dialog pixels inside the game window.
 
 ## Uninstall on Windows
 
@@ -31,7 +31,7 @@ git clone https://github.com/FunkyFr3sh/cnc-ddraw.git cnc
 git -C cnc checkout --detach 49b5f808e68b950f7ba14384060c099b5396dc78
 git -C cnc apply "$PWD/renderer/integration.patch"
 cp renderer/src/* cnc/src/
-make -C cnc CC=i686-w64-mingw32-gcc WINDRES=i686-w64-mingw32-windres CFLAGS='-std=gnu99 -O2 -fcommon -Wno-incompatible-pointer-types -Wno-int-conversion'
+make -C cnc CC=i686-w64-mingw32-gcc CXX=i686-w64-mingw32-g++ WINDRES=i686-w64-mingw32-windres CFLAGS='-std=gnu99 -O2 -fcommon -Wno-incompatible-pointer-types -Wno-int-conversion'
 ```
 
 The result is `cnc/ddraw.dll`. The release ships the DLL from the tested profile. For an asset build, the Python tools use Pillow and NumPy and require extracted game art. `pack.py --stock-input ART CLASSIC FOOTMAN OUTPUT` reads the Remastered art tree with `hd/sprites.json`, the extracted Combat art tree and the footman GRP. It builds sprite catalogs, native bindings, terrain, fonts and dialog art. `stage.py OUTPUT WorldHD` converts the pages to DDS. The footman, sidebar and cursor tools are also in `tools`. The shipped zip contains the prepared assets so players can skip generation. The display shader in `tools/world-bilinear.glsl` installs as `FootmanHD/footman-bilinear.glsl`.
