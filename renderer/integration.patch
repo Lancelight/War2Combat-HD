@@ -399,7 +399,7 @@ index db2dd5d..a74ef7f 100644
          return;
  
 diff --git a/src/winapi_hooks.c b/src/winapi_hooks.c
-index 7231cf9..48e157e 100644
+index 7231cf9..1bb29a0 100644
 --- a/src/winapi_hooks.c
 +++ b/src/winapi_hooks.c
 @@ -1,6 +1,7 @@
@@ -422,7 +422,26 @@ index 7231cf9..48e157e 100644
      realpt.x = pt.x;
      realpt.y = pt.y;
  
-@@ -581,21 +587,35 @@ HMODULE WINAPI fake_LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, DWORD dw
+@@ -287,6 +293,8 @@ BOOL WINAPI fake_SetCursorPos(int X, int Y)
+ 
+ HWND WINAPI fake_WindowFromPoint(POINT Point)
+ {
++    HWND dialog = bnet_hd_window_at(Point);
++    if (dialog) return dialog;
+     POINT pt = { Point.x, Point.y };
+     return g_ddraw && real_ClientToScreen(g_ddraw->hwnd, &pt) ? real_WindowFromPoint(pt) : NULL;
+ }
+@@ -308,7 +316,8 @@ BOOL WINAPI fake_GetClipCursor(LPRECT lpRect)
+ 
+ BOOL WINAPI fake_GetCursorInfo(PCURSORINFO pci)
+ {
+-    return pci && g_ddraw && real_GetCursorInfo(pci) && real_ScreenToClient(g_ddraw->hwnd, &pci->ptScreenPos);
++    if (!pci || !g_ddraw || !real_GetCursorInfo(pci)) return FALSE;
++    return bnet_hd_cursor(&pci->ptScreenPos) || real_ScreenToClient(g_ddraw->hwnd, &pci->ptScreenPos);
+ }
+ 
+ int WINAPI fake_GetSystemMetrics(int nIndex)
+@@ -581,21 +590,35 @@ HMODULE WINAPI fake_LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, DWORD dw
      return hmod;
  }
  
@@ -464,7 +483,7 @@ index 7231cf9..48e157e 100644
              {
                  g_ddraw->bnet_pos.x = g_ddraw->bnet_pos.y = 0;
                  real_ClientToScreen(g_ddraw->hwnd, &g_ddraw->bnet_pos);
-@@ -619,6 +639,13 @@ BOOL WINAPI fake_DestroyWindow(HWND hWnd)
+@@ -619,6 +642,13 @@ BOOL WINAPI fake_DestroyWindow(HWND hWnd)
          }
      }
  
@@ -478,7 +497,7 @@ index 7231cf9..48e157e 100644
      return result;
  }
  
-@@ -636,31 +663,34 @@ HWND WINAPI fake_CreateWindowExA(
+@@ -636,31 +666,34 @@ HWND WINAPI fake_CreateWindowExA(
      {
          if (!g_ddraw->bnet_active)
          {
@@ -531,7 +550,7 @@ index 7231cf9..48e157e 100644
              g_ddraw->bnet_active = TRUE;
              mouse_unlock();
          }
-@@ -674,7 +704,7 @@ HWND WINAPI fake_CreateWindowExA(
+@@ -674,7 +707,7 @@ HWND WINAPI fake_CreateWindowExA(
          dwStyle |= WS_CLIPCHILDREN;
      }
  
@@ -540,7 +559,7 @@ index 7231cf9..48e157e 100644
          dwExStyle,
          lpClassName,
          lpWindowName,
-@@ -687,6 +717,11 @@ HWND WINAPI fake_CreateWindowExA(
+@@ -687,6 +720,11 @@ HWND WINAPI fake_CreateWindowExA(
          hMenu,
          hInstance,
          lpParam);

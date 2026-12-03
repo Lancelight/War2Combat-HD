@@ -9,7 +9,6 @@
 
 /* Storm owns the real controls, focus and network state. Keep its window
  * sizes intact and compose the visible dialogs in desktop pixels. */
-static RECT viewport;
 static HWND view;
 static HHOOK input_filter;
 
@@ -19,16 +18,18 @@ void lobby_visual_end(void);
 
 static BOOL storm(HWND w)
 {
-    DWORD pid; WCHAR name[32];
+    DWORD pid = 0; WCHAR name[32];
+    if (!w) return FALSE;
     GetWindowThreadProcessId(w,&pid);
     return pid==GetCurrentProcessId() && IsWindowVisible(w) &&
         GetClassNameW(w,name,32) && !lstrcmpiW(name,L"SDlgDialog");
 }
 
-static HWND target_at(POINT *p)
+/* The game queries windows in logical screen coordinates, including when
+ * Windows cannot hit test its cloaked dialogs directly. */
+HWND bnet_hd_window_at(POINT native)
 {
-    POINT native={MulDiv(p->x,640,viewport.right-viewport.left),
-                  MulDiv(p->y,480,viewport.bottom-viewport.top)};
+    if (!view) return NULL;
     real_ClientToScreen(g_ddraw->hwnd,&native);
     for (HWND w=GetTopWindow(NULL); w; w=GetWindow(w,GW_HWNDNEXT)) {
         RECT r;
@@ -37,7 +38,7 @@ static HWND target_at(POINT *p)
         for (;;) {
             POINT pt=native;real_ScreenToClient(target,&pt);
             HWND child=ChildWindowFromPointEx(target,pt,CWP_SKIPINVISIBLE|CWP_SKIPDISABLED|CWP_SKIPTRANSPARENT);
-            if (!child || child==target) { *p=pt;return target; }
+            if (!child || child == target) return target;
             target=child;
         }
     }
@@ -67,6 +68,22 @@ BOOL bnet_hd_draw_gl(int width, int height)
 }
 static UINT_PTR timer;
 
+/* The OS pointer is normally visible over the game. A hidden pointer has
+ * no pixels in a redirected dialog DC, so supply it in the lobby frame. */
+static void draw_hidden_pointer(void)
+{
+    CURSORINFO cursor = { .cbSize = sizeof(cursor) };
+    HWND foreground = GetForegroundWindow();
+    if (foreground != view && !storm(GetAncestor(foreground, GA_ROOT))) return;
+    if (!real_GetCursorInfo(&cursor) || ((cursor.flags & CURSOR_SHOWING) && cursor.hCursor)) return;
+
+    POINT position = cursor.ptScreenPos;
+    if (!bnet_hd_cursor(&position) || position.x < 0 || position.x >= 640 ||
+        position.y < 0 || position.y >= 480) return;
+    DrawIconEx(canvas, position.x, position.y, LoadCursor(NULL, IDC_ARROW),
+        16, 16, 0, NULL, DI_NORMAL);
+}
+
 static void CALLBACK present(HWND game, UINT message, UINT_PTR id, DWORD tick)
 {
     if (!view || timer != id || IsIconic(view)) return;
@@ -84,6 +101,7 @@ static void CALLBACK present(HWND game, UINT message, UINT_PTR id, DWORD tick)
             ReleaseDC(dialog, source);
         }
     }
+    draw_hidden_pointer();
     GdiFlush();
     if (use_game_output) {
         /* GDI reserves the fourth byte. Present an opaque game frame. */
@@ -107,6 +125,7 @@ BOOL bnet_hd_active(void) { return view != NULL; }
 
 BOOL bnet_hd_begin(HWND game)
 {
+    RECT viewport;
     if (!real_GetClientRect(game,&viewport) || viewport.right<1280 || viewport.bottom<720) return FALSE;
     use_game_output = output_supports_lobby();
     if (!use_game_output && !lobby_visual_begin(game,viewport.right,viewport.bottom)) return FALSE;
@@ -121,7 +140,6 @@ BOOL bnet_hd_begin(HWND game)
     if (!canvas || !bitmap) { bnet_hd_end(); return FALSE; }
     old_bitmap = SelectObject(canvas, bitmap);
     view = game;
-    real_MapWindowPoints(game,NULL,(POINT *)&viewport,2);
     timer = SetTimer(NULL, 0, 33, present);
     if (!timer) { bnet_hd_end(); return FALSE; }
     return TRUE;
@@ -143,14 +161,12 @@ static LRESULT CALLBACK route_source_input(int code, WPARAM removed, LPARAM arg)
         BOOL wheel=m->message==WM_MOUSEWHEEL || m->message==WM_MOUSEHWHEEL;
         POINT p={GET_X_LPARAM(m->lParam),GET_Y_LPARAM(m->lParam)};
         if (!wheel) real_ClientToScreen(m->hwnd,&p);
-        real_ScreenToClient(view,&p);
-        HWND target=GetCapture();
-        if (target && storm(GetAncestor(target,GA_ROOT))) {
-            p.x=MulDiv(p.x,640,viewport.right-viewport.left);
-            p.y=MulDiv(p.y,480,viewport.bottom-viewport.top);
-            real_MapWindowPoints(g_ddraw->hwnd,target,&p,1);
-        } else target=target_at(&p);
+        if (!bnet_hd_cursor(&p)) return CallNextHookEx(input_filter, code, removed, arg);
+        HWND target = GetCapture();
+        if (!target || !storm(GetAncestor(target, GA_ROOT)))
+            target = bnet_hd_window_at(p);
         if (target) {
+            real_MapWindowPoints(view, target, &p, 1);
             m->hwnd=target;
             POINT screen=p;
             real_ClientToScreen(target,&screen);
@@ -164,10 +180,11 @@ static LRESULT CALLBACK route_source_input(int code, WPARAM removed, LPARAM arg)
 
 BOOL bnet_hd_cursor(POINT *screen)
 {
-    if (!view || !screen) return FALSE;
-    real_ScreenToClient(view, screen);
-    screen->x=MulDiv(screen->x,640,viewport.right-viewport.left);
-    screen->y=MulDiv(screen->y,480,viewport.bottom-viewport.top);
+    RECT client;
+    if (!view || !screen || !real_GetClientRect(view, &client) ||
+        client.right <= 0 || client.bottom <= 0 || !real_ScreenToClient(view, screen)) return FALSE;
+    screen->x = screen->x < 0 ? -1 : screen->x * 640 / client.right;
+    screen->y = screen->y < 0 ? -1 : screen->y * 480 / client.bottom;
     return TRUE;
 }
 
