@@ -41,3 +41,18 @@ To generate the menu archive using Python 3 and the StormLib `smpq` command, run
 ```sh
 python3 tools/build_art_menu.py /path/to/Combat /path/to/Combat/War2Patch.mpq /path/to/output/War2Patch.mpq
 ```
+
+## Native sprite experiment
+
+Build the renderer from this branch using AGENTS.md. In a separate test installation, copy the resulting DLL beside the game executable and copy `tools/world-bilinear.glsl` to `FootmanHD/footman-bilinear.glsl`. From that installation, run the following in PowerShell for an offline match.
+
+```powershell
+$env:WAR2_NATIVE_SPRITE_TEST = '1'
+try {
+    Start-Process '.\Warcraft II BNE.exe' -Wait
+} finally {
+    Remove-Item Env:WAR2_NATIVE_SPRITE_TEST
+}
+```
+
+In Remastered mode the battlefield turns black and the experiment draws mapped unit and building frames directly from Combat's submitted commands. The black background makes missing draws visible. The pass uses a hard alpha cutoff. Terrain, fog, remembered buildings, corpses, effects and selection graphics need separate coverage before gameplay or FPS comparisons are meaningful. Classic mode displays the original scene.

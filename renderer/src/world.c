@@ -63,6 +63,10 @@ typedef struct { int16_t x,y; Byte atlas_x,atlas_y,page,width_minus_one; } GpuUn
 static int unit_table_rows;
 static UnitBatch units;
 static int commands_indexed;
+static struct {
+    int enabled, active;
+    GLint pass, rect, atlas;
+} direct_scene;
 static int unit_frame[BODY_TYPES][BODY_FRAMES];
 void world_snapshot_units(void){sprite_units_snapshot(&units);}
 int world_has_unit_commands(void){return units.valid && scene.ready;}
@@ -423,6 +427,7 @@ static void sample_frame(void){
     }
 }
 void world_close(void){
+    memset(&direct_scene,0,sizeof(direct_scene));
     units.valid=commands_indexed=0;
     gpu_match_close();
     if(perf.log)fclose(perf.log);
@@ -450,6 +455,12 @@ void world_init(GLuint program,int width,int height){
     if(!scene.fog || !scene.tile_ids || !scene.land || !scene.units || !scene.charms || !scene.display_charms){world_close();return;}
     for(int i=0;i<SLOT_COUNT;i++)scene.cache[i].group=PAGE_MISSING;
     glGenTextures(10,scene.textures);glUseProgram(program);
+    direct_scene.pass=glGetUniformLocation(program,"DirectPass");
+    direct_scene.rect=glGetUniformLocation(program,"DirectRect");
+    direct_scene.atlas=glGetUniformLocation(program,"DirectAtlas");
+    char option[2]={0};
+    direct_scene.enabled=direct_scene.pass>=0 && direct_scene.rect>=0 && direct_scene.atlas>=0 &&
+        GetEnvironmentVariableA("WAR2_NATIVE_SPRITE_TEST",option,sizeof(option))==1 && option[0]=='1';
     GLfloat map_size[]={(float)width,(float)(height+unit_table_rows)};
     glUniform2fv(unit_map_size,1,map_size);
     const char *names[]={"WorldLand","WorldUnits","WorldArt","WorldMasks"};
@@ -981,6 +992,12 @@ void world_update(const Byte *screen,int pitch,const int *palette){
     int previous_w=scene.dialog_w,previous_h=scene.dialog_h;
     if(era>=0 && scene.dialog_uniform>=0)find_dialog(screen,pitch);
     else scene.dialog_w=scene.dialog_h=0;
+    direct_scene.active=direct_scene.enabled && era>=0 && units.valid && !scene.dialog_w;
+    if(direct_scene.active){
+        scene.generation++;
+        scene.pose_tick=GetTickCount()/140;
+        goto timing;
+    }
     update_dialog_skin(screen,pitch);
     DWORD tick=GetTickCount()/140;
     if(scene.dialog_w){
@@ -1196,9 +1213,32 @@ timing:
 void world_present(void){
     sample_frame();
     if(scene.ready){
+        if(direct_scene.enabled)glUniform1i(direct_scene.pass,direct_scene.active);
         if(dialog_skin.ready)glUniform1i(dialog_skin.uniform,1+(scene.dialog_id&1));
         glUniform4f(scene.dialog_uniform,scene.dialog_x,scene.dialog_y,scene.dialog_w,scene.dialog_h);
         glUniform1f(scene.time_uniform,(GetTickCount()%60000)/1000.0f);
         glUniform1i(scene.gray_uniform,scene.grayscale);
     }
+}
+
+
+/* The scale VAO supplies a unit quad. Draw in Combat submission order. */
+void world_draw_direct(int remastered){
+    if(!remastered || !direct_scene.active)return;
+    glUniform1i(direct_scene.pass,2);
+    for(int i=0;i<units.count;i++){
+        const UnitDraw *d=&units.draws[i];
+        int id=unit_frame[d->body][d->frame];
+        if(id<0)continue;
+        Frame *r=&scene.frame[id];
+        Placement p=r->placements[scene.pose_tick%r->poses];
+        int slot=page_slot(r->group,p.page);
+        if(slot<0)continue;
+        int x=d->x-(d->flipped?(int)r->w-r->crop_x:r->crop_x);
+        glUniform4f(direct_scene.rect,x,d->y-r->crop_y,r->w,r->h);
+        glUniform4f(direct_scene.atlas,p.x,p.y,slot+1,d->team+(d->flipped?8:0));
+        glDrawElements(GL_TRIANGLES,6,GL_UNSIGNED_SHORT,0);
+    }
+    glUniform1i(direct_scene.pass,0);
+    glActiveTexture(GL_TEXTURE0);
 }

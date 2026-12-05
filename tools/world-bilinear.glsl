@@ -29,11 +29,20 @@ COMPAT_ATTRIBUTE vec4 TexCoord;
 COMPAT_VARYING vec4 TEX0;
 
 uniform mat4 MVPMatrix;
+uniform int DirectPass;
+uniform vec4 DirectRect;
+uniform vec2 InputSize;
 
 void main()
 {
     gl_Position = MVPMatrix * VertexCoord;
     TEX0.xy = TexCoord.xy;
+    if(DirectPass==2){
+        vec2 corner=VertexCoord.xy*vec2(.5,-.5)+.5;
+        vec2 pt=DirectRect.xy+corner*DirectRect.zw;
+        gl_Position=vec4(pt/InputSize*vec2(2.,-2.)+vec2(-1.,1.),0.,1.);
+        TEX0.xy=corner*DirectRect.zw;
+    }
 }
 
 #elif defined(FRAGMENT)
@@ -65,7 +74,8 @@ uniform sampler2D Texture;
 COMPAT_VARYING vec4 TEX0;
 
 uniform sampler2D WorldLand, WorldUnits, WorldArt, WorldMasks, OrcSidebar;
-uniform int WorldReady;
+uniform int WorldReady, DirectPass;
+uniform vec4 DirectRect, DirectAtlas;
 uniform vec4 NativeDialog;
 uniform int DialogFaction;
 uniform sampler2D DialogArt, DialogMap;
@@ -301,7 +311,22 @@ void drawScene(out vec4 pixel)
     pixel = vec4(result * (1./(wtm+wml+wmm+wmr+wbm)), 1.0);
 }
 void main(){
+    if(DirectPass==2){
+        vec2 pt=DirectRect.xy+TEX0.xy;
+        if(any(lessThan(pt,vec2(176.,16.))) || any(greaterThanEqual(pt,InputSize-16.)))discard;
+        vec2 local=floor(TEX0.xy);
+        if(DirectAtlas.a>=8.)local.x=DirectRect.z-1.-local.x;
+        vec4 art=worldLayer(vec4(DirectAtlas.xy+local,DirectAtlas.zw),fract(TEX0.xy));
+        if(art.a<.5)discard;
+        FragColor=vec4(art.rgb,1.);
+        return;
+    }
     vec2 pos=floor(TEX0.xy*TextureSize);
+    if(DirectPass==1 && ClassicGraphics==0){
+        bool field=all(greaterThanEqual(pos,vec2(176.,16.))) && all(lessThan(pos,InputSize-16.));
+        FragColor=field?vec4(0.,0.,0.,1.):COMPAT_TEXTURE(Texture,(pos+.5)/TextureSize);
+        return;
+    }
     if(WorldReady!=0 && ClassicGraphics==0 && all(greaterThanEqual(pos,NativeDialog.xy)) &&
        all(lessThan(pos,NativeDialog.xy+NativeDialog.zw))){
         vec2 local=pos-NativeDialog.xy;

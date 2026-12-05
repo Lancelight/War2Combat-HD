@@ -8,5 +8,6 @@ void world_snapshot_units(void);
 int world_has_unit_commands(void);
 void world_close(void);
 void world_update(const unsigned char *screen,int pitch,const int *palette);
+void world_draw_direct(int remastered);
 void world_present(void);
 #endif

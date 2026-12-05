@@ -343,13 +343,14 @@ index 87c6b1e..36625a0 100644
              glActiveTexture(GL_TEXTURE0);
              glBindTexture(GL_TEXTURE_2D, g_ogl.frame_buffer_tex_id);
  
-@@ -803,9 +865,11 @@ static void ogl_render()
+@@ -803,9 +865,12 @@ static void ogl_render()
              if (g_ogl.frame_count_uni_loc != -1)
                  glUniform1i(g_ogl.frame_count_uni_loc, frames++);
  
 +            output_begin();
              glBindVertexArray(g_ogl.scale_vao);
              glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, 0);
++            world_draw_direct(remastered && frame_snapshot);
              glBindVertexArray(0);
 +            output_end(g_ddraw->render.viewport.x,g_ddraw->render.viewport.y,g_ddraw->render.viewport.width,g_ddraw->render.viewport.height);
          }
