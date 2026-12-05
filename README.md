@@ -42,9 +42,9 @@ To generate the menu archive using Python 3 and the StormLib `smpq` command, run
 python3 tools/build_art_menu.py /path/to/Combat /path/to/Combat/War2Patch.mpq /path/to/output/War2Patch.mpq
 ```
 
-## Native sprite experiment
+## Local native battlefield test
 
-Build the renderer from this branch using AGENTS.md. In a separate test installation, copy the resulting DLL beside the game executable and copy `tools/world-bilinear.glsl` to `FootmanHD/footman-bilinear.glsl`. From that installation, run the following in PowerShell for an offline match.
+Build the DLL using AGENTS.md and test in a separate Combat installation. Copy the DLL beside the executable and install `tools/world-bilinear.glsl` as `FootmanHD/footman-bilinear.glsl`. For native corpse frames, install the matching `WorldHD/native-bodies.bin` and `WorldHD/sprite-modes.grpbin` from the same asset build. Copy `tools/Play Native Battlefield.cmd` beside the executable and double click it to play with timing recorded in `WorldHD/frame-timing.csv`. For a session without timing, start the game from that installation in PowerShell.
 
 ```powershell
 $env:WAR2_NATIVE_SPRITE_TEST = '1'
@@ -55,4 +55,4 @@ try {
 }
 ```
 
-In Remastered mode the battlefield turns black and the experiment draws mapped unit and building frames directly from Combat's submitted commands. The black background makes missing draws visible. The pass uses a hard alpha cutoff. Terrain, fog, remembered buildings, corpses, effects and selection graphics need separate coverage before gameplay or FPS comparisons are meaningful. Classic mode displays the original scene.
+In Remastered mode the renderer reads the camera’s terrain IDs and visibility masks and draws mapped buildings, units, resources and corpses from Combat’s sprite commands. It reuses the prior frame when the visible source, commands, terrain, visibility and animation pose agree. The indexed game surface still supplies the HUD, selection marks, effects and evidence for remembered buildings. Classic remains available from the Game Menu.

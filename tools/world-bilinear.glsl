@@ -76,6 +76,7 @@ COMPAT_VARYING vec4 TEX0;
 uniform sampler2D WorldLand, WorldUnits, WorldArt, WorldMasks, OrcSidebar;
 uniform int WorldReady, DirectPass;
 uniform vec4 DirectRect, DirectAtlas;
+uniform int DirectCommand;
 uniform vec4 NativeDialog;
 uniform int DialogFaction;
 uniform sampler2D DialogArt, DialogMap;
@@ -314,18 +315,31 @@ void main(){
     if(DirectPass==2){
         vec2 pt=DirectRect.xy+TEX0.xy;
         if(any(lessThan(pt,vec2(176.,16.))) || any(greaterThanEqual(pt,InputSize-16.)))discard;
+        vec2 pixel=floor(pt);
+        vec4 owner=floor(COMPAT_TEXTURE(WorldUnits,(pixel+.5)/unitMapSize())*255.+.5);
+        if(owner.b!=246. || owner.r+256.*owner.g!=float(DirectCommand))discard;
+        vec2 address=(pixel+.5)/InputSize;
+        vec4 land=floor(COMPAT_TEXTURE(WorldLand,address)*255.+.5);
+        if(land.b<1. || mod(floor(owner.a/64.),2.)>.5 || COMPAT_TEXTURE(WorldCharms,address).b>0.)discard;
         vec2 local=floor(TEX0.xy);
         if(DirectAtlas.a>=8.)local.x=DirectRect.z-1.-local.x;
         vec4 art=worldLayer(vec4(DirectAtlas.xy+local,DirectAtlas.zw),fract(TEX0.xy));
-        if(art.a<.5)discard;
-        FragColor=vec4(art.rgb,1.);
+        vec3 rgb=mix(worldLayer(land,fract(pt)).rgb,art.rgb,art.a);
+        if(mod(floor(land.a/16.),2.)>.5)rgb*=.5;
+        if(PausedGrayscale!=0)rgb=vec3(dot(rgb,vec3(.30,.59,.11)));
+        FragColor=vec4(rgb,1.);
         return;
     }
     vec2 pos=floor(TEX0.xy*TextureSize);
-    if(DirectPass==1 && ClassicGraphics==0){
-        bool field=all(greaterThanEqual(pos,vec2(176.,16.))) && all(lessThan(pos,InputSize-16.));
-        FragColor=field?vec4(0.,0.,0.,1.):COMPAT_TEXTURE(Texture,(pos+.5)/TextureSize);
-        return;
+    if(DirectPass==1 && ClassicGraphics==0 && all(greaterThanEqual(pos,vec2(176.,16.))) &&
+       all(lessThan(pos,InputSize-16.))){
+        vec2 address=(pos+.5)/InputSize;
+        vec4 owner=floor(COMPAT_TEXTURE(WorldUnits,(pos+.5)/unitMapSize())*255.+.5);
+        if(owner.b==246. && mod(floor(owner.a/64.),2.)<.5 &&
+           COMPAT_TEXTURE(WorldLand,address).b>0. && COMPAT_TEXTURE(WorldCharms,address).b==0.){
+            FragColor=vec4(0.,0.,0.,1.);
+            return;
+        }
     }
     if(WorldReady!=0 && ClassicGraphics==0 && all(greaterThanEqual(pos,NativeDialog.xy)) &&
        all(lessThan(pos,NativeDialog.xy+NativeDialog.zw))){

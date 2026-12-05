@@ -9,6 +9,7 @@ import zlib
 BODIES = set("""battlshp catapult cleric destroy dknight dragon dwarves eyeofkil goblins
 griffon grunt knight l_sub orn peon peong peonl skeleton spear sub tanker tankero
 transp wizard x_sub zep""".split())
+MOBILE_STOCK = {'death'}
 WORKERS = ('peon', 'peong', 'peonl')
 # These structures already have indexed atlas references in the seasonal catalogs.
 STRUCTURES = set('''build_1 s_build1 mine s_mine l_mine x_mine patch l_patch x_patch
@@ -20,11 +21,11 @@ def build(classic, output):
     assets = []
     for faction in ('human', 'orc', 'monster', 'other'):
         for sprite in sorted((classic / 'art/unit' / faction).glob('*.grp')):
-            if sprite.stem == 'startloc' or (faction == 'other' and sprite.stem not in STRUCTURES):
+            if sprite.stem == 'startloc' or (faction == 'other' and sprite.stem not in STRUCTURES | MOBILE_STOCK):
                 continue
             name = sprite.relative_to(classic).as_posix().encode('ascii')
             role = WORKERS.index(sprite.stem) + 1 if faction == 'human' and sprite.stem in WORKERS else 0
-            if faction != 'monster' and sprite.stem not in BODIES:
+            if faction != 'monster' and sprite.stem not in BODIES | MOBILE_STOCK:
                 role = 4
             assets.append(struct.pack('<IBB', zlib.crc32(sprite.read_bytes()), role, len(name)) + name)
     with (output / 'native-bodies.bin').open('wb') as stream:

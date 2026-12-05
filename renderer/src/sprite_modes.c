@@ -11,6 +11,7 @@ typedef struct {
     const BYTE *classic,*remastered;
     DWORD classic_size;
     unsigned body_id;
+    int neutral,stock_mobile;
 } SpritePair;
 typedef int (__cdecl *CombatDraw)(int,void *,const BYTE *,int);
 static CombatDraw combat_draw;
@@ -83,11 +84,78 @@ static void __cdecl draw_buildings(void){
     in_building_pass=0;
 }
 static CRITICAL_SECTION batch_lock;
+static int capture_terrain;
+
+static void copy_view(TerrainView *dest,const TerrainView *source){
+    dest->cols=source->cols;
+    dest->rows=source->rows;
+    unsigned count=source->cols*source->rows;
+    memcpy(dest->ids,source->ids,count*sizeof(*source->ids));
+    dest->visibility_valid=source->visibility_valid && count;
+    if(dest->visibility_valid){
+        memcpy(dest->dim,source->dim,count);
+        memcpy(dest->dark,source->dark,count);
+        memcpy(dest->edges,source->edges,sizeof(dest->edges));
+    }
+}
+
+/* Read the same tile words and camera rectangle used by Combat's terrain
+   pass, on the game thread. The low eleven bits select the VX4 megatile. */
+static void snapshot_terrain(TerrainView *view){
+    const WORD *tiles=*(const WORD **)(combat_base+0xad5cc);
+    unsigned side=word_at(combat_base+0xacbdc);
+    unsigned x=word_at(combat_base+0xabefa),y=word_at(combat_base+0xabef8);
+    unsigned cols=word_at(combat_base+0x96e7c),rows=word_at(combat_base+0x96e7e);
+    view->cols=view->rows=0;
+    view->visibility_valid=0;
+    if(!tiles || !side || side>MAP_SIDE_LIMIT || x>=side || y>=side ||
+       !cols || !rows || cols>side-x || rows>side-y)return;
+    view->cols=cols;
+    view->rows=rows;
+    for(unsigned row=0;row<rows;row++)
+        memcpy(view->ids+row*cols,tiles+(y+row)*side+x,cols*sizeof(*tiles));
+    const BYTE *dim=*(const BYTE **)(combat_base+0xad5b8);
+    const BYTE *dark=*(const BYTE **)(combat_base+0xad5e0);
+    const BYTE *vx=*(const BYTE **)(combat_base+0xad608);
+    const BYTE *vr=*(const BYTE **)(combat_base+0xad5c4);
+    if(!dim || !dark || !vx || !vr)return;
+    if(dword_at(combat_base+0xad98c)&1){
+        memset(view->dim,0,cols*rows);
+        memset(view->dark,0,cols*rows);
+    }else for(unsigned row=0;row<rows;row++){
+        unsigned offset=(y+row)*side+x;
+        memcpy(view->dim+row*cols,dim+offset,cols);
+        memcpy(view->dark+row*cols,dark+offset,cols);
+    }
+    for(unsigned i=0;i<cols*rows;i++)
+        if(view->dim[i]>16 || view->dark[i]>16)return;
+    /* The sixteen reserved VX4 records identify the native 32 by 32 edge
+       masks. The stock tilesets use the same orientation for each mask. */
+    static BYTE previous_masks[16*1024];
+    static int masks_ready;
+    for(unsigned mask=0;mask<16;mask++)
+        if(word_at(vx+mask*32)!=mask*4)return;
+    if(!masks_ready || memcmp(vr,previous_masks,sizeof(previous_masks))){
+        for(unsigned mask=0;mask<16;mask++){
+            for(unsigned i=0;i<128;i++){
+                BYTE bits=0;
+                for(unsigned j=0;j<8;j++)
+                    if(vr[mask*1024+8*i+j])bits|=(1u<<j);
+                view->edges[mask][i]=bits;
+            }
+        }
+        memcpy(previous_masks,vr,sizeof(previous_masks));
+        masks_ready=1;
+    }
+    view->visibility_valid=1;
+}
 
 void sprite_units_snapshot(UnitBatch *dest){
     dest->valid=dest->count=0;
+    dest->terrain.cols=dest->terrain.rows=0;
     if(!InterlockedCompareExchange(&units_ready,0,0))return;
     EnterCriticalSection(&batch_lock);
+    copy_view(&dest->terrain,&published.terrain);
     dest->valid=published.valid;
     dest->count=published.count;
     memcpy(dest->draws,published.draws,dest->count*sizeof(UnitDraw));
@@ -107,6 +175,8 @@ static void __cdecl draw_units(void){
     native_units();
     in_unit_pass=0;
     EnterCriticalSection(&batch_lock);
+    if(capture_terrain && writing.valid)snapshot_terrain(&published.terrain);
+    else published.terrain.cols=published.terrain.rows=0;
     published.valid=writing.valid;
     published.count=writing.count;
     memcpy(published.draws,writing.draws,writing.count*sizeof(UnitDraw));
@@ -126,6 +196,7 @@ static int worker_cargo(BYTE flags){
 static void record_body(UnitBatch *batch,const SpritePair *pair,const BYTE *unit,unsigned frame){
     if(!batch->valid || frame>=word_at(pair->remastered))return;
     int color=combat_base[0x94590]-208;
+    if(pair->neutral && (color<0 || color>28 || color%4))color=0;
     if(batch==&buildings && (color<0 || color>28 || color%4))return;
     if(batch->count>=UNIT_DRAW_LIMIT || color<0 || color>28 || color%4){
         batch->valid=0;
@@ -180,10 +251,11 @@ static SpriteBody bodies[BODY_TYPES];
 static unsigned body_count;
 
 int sprite_is_building(int body){return bodies[body].building;}
+int sprite_is_stock_mobile(int body){return bodies[body].pair->stock_mobile;}
 
 /* Several seasonal names share one native GRP. Select a placement reference
    only when the actual command ink fits that atlas crop, once at map load. */
-int sprite_building_reference(int body,int frame,const BYTE *pixels,int width,int height,int x,int y){
+int sprite_stock_reference(int body,int frame,const BYTE *pixels,int width,int height,int x,int y){
     const BYTE *grp=bodies[body].pair->remastered;
     if(frame>=word_at(grp))return 0;
     const BYTE *rect=grp+6+frame*8;
@@ -256,7 +328,18 @@ static int load_native_bodies(void){
     for(unsigned i=0;i<WORKER_TYPES;i++)if(!worker_pairs[i])ok=0;
     if(ok){
         body_count=count;
-        for(unsigned i=0;i<count;i++)if(bodies[i].pair)bodies[i].pair->body_id=i+1;
+        for(unsigned i=0;i<count;i++){
+            SpritePair *pair=bodies[i].pair;
+            if(!pair)continue;
+            pair->body_id=i+1;
+            const char *leaf=strrchr(bodies[i].path,'/');
+            if(!leaf)continue;
+            leaf++;
+            if(!strcmp(leaf,"death.grp"))pair->stock_mobile=1;
+            if(leaf[0] && leaf[1]=='_')leaf+=2;
+            if(!strcmp(leaf,"mine.grp") || !strcmp(leaf,"patch.grp") || pair->stock_mobile)
+                pair->neutral=1;
+        }
     }
     return ok;
 }
@@ -348,6 +431,8 @@ void sprite_modes_install(void){
        load_native_bodies() && VirtualProtect(batch_call,5,PAGE_EXECUTE_READWRITE,&protection)){
         InitializeCriticalSection(&batch_lock);
         combat_base=game;
+        char option[2]={0};
+        capture_terrain=GetEnvironmentVariableA("WAR2_NATIVE_SPRITE_TEST",option,sizeof(option))==1 && option[0]=='1';
         for(unsigned i=0;i<4;i++){
             BYTE *call=game+building_calls[i];
             DWORD prior;

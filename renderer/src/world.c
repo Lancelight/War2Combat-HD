@@ -38,7 +38,7 @@ static struct {
     uint32_t *land,*units,*charms,*display_charms;
     int *tile_ids;
     Frame frame[MAX_RECORDS];
-    Byte *fog;
+    Byte *fog,*shroud;
     int fog_heads[65536],fog_count;
     Link fog_links[MAX_LINKS],links[MAX_LINKS];
     int owner_heads[256], heads[65536], foreground_heads[65536], tile[500], tile_heads[TILE_PROBES][1024], tile_next[TILE_PROBES][500];
@@ -64,8 +64,12 @@ static int unit_table_rows;
 static UnitBatch units;
 static int commands_indexed;
 static struct {
-    int enabled, active;
+    int enabled, active, command;
     GLint pass, rect, atlas;
+    Byte *previous_screen;
+    UnitBatch previous;
+    int previous_era;
+    Byte residual[MAP_SIDE_LIMIT*MAP_SIDE_LIMIT];
 } direct_scene;
 static int unit_frame[BODY_TYPES][BODY_FRAMES];
 void world_snapshot_units(void){sprite_units_snapshot(&units);}
@@ -253,6 +257,7 @@ static void index_records(void){
     memset(scene.sparse_head,-1,sizeof(scene.sparse_head));
     for(int i=0;i<scene.count;i++){
         Frame *r=&scene.frame[i];
+        int fog_only=0;
         r->submerged=r->kind==0 && (!r->coverage || !strstr(r->name,"/orc/")) && (strstr(r->name,"/sub.grp:") ||
             strstr(r->name,"/l_sub.grp:") || strstr(r->name,"/x_sub.grp:"));
         r->surface_ship=!r->kind && (strstr(r->name,"/battlshp.grp:") || strstr(r->name,"/destroy.grp:") ||
@@ -278,7 +283,8 @@ static void index_records(void){
             int frame;
             int body=sprite_body_frame(r->name,&frame);
             if(body>=0){
-                if(r->converted || (sprite_is_building(body) && unit_frame[body][frame]<0)){
+                int stock=sprite_is_building(body) || sprite_is_stock_mobile(body);
+                if(r->converted || (stock && unit_frame[body][frame]<0)){
                     /* The native GRP header encloses converted ink. The atlas
                        crop also includes translucent edges and water wakes. */
                     r->crop_x=r->w;r->crop_y=r->h;
@@ -287,14 +293,21 @@ static void index_records(void){
                             if((int)x<r->crop_x)r->crop_x=x;
                             if((int)y<r->crop_y)r->crop_y=y;
                         }
-                    if(!sprite_is_building(body) || sprite_building_reference(body,frame,r->pixels,r->w,r->h,r->crop_x,r->crop_y))
+                    if(!stock || sprite_stock_reference(body,frame,r->pixels,r->w,r->h,r->crop_x,r->crop_y))
                         unit_frame[body][frame]=i;
                 }
-                if(!sprite_is_building(body))continue;
-                cache_building_fringe(r);
-                /* Neutral resources can be visible without a building draw command,
-                   including their last seen appearance under fog. */
-                if(!is_resource_frame(r->name))continue;
+                /* Older packages and uncovered corpse poses keep their normal
+                   atlas match. A mapped pose is submitted by the mobile pass. */
+                if(!sprite_is_building(body) && (!sprite_is_stock_mobile(body) || unit_frame[body][frame]>=0))continue;
+                if(sprite_is_building(body)){
+                    cache_building_fringe(r);
+                    /* Neutral resources can be visible without a building draw command,
+                       including their last seen appearance under fog. */
+                    if(!is_resource_frame(r->name)){
+                        if(!direct_scene.enabled)continue;
+                        fog_only=1;
+                    }
+                }
             }
         }
         /* Mine frames share the rock face. Only the cart and entrance identify occupancy. */
@@ -316,7 +329,10 @@ static void index_records(void){
             }
             continue;
         }
-        if(!r->anchor_count && !r->kind){
+        /* Start positions are map editor markers. Combat consumes them when
+           spawning players, so their GRP has no battlefield draw. */
+        if(direct_scene.enabled && strstr(r->name,"/startloc.grp:"))continue;
+        if(!fog_only && !r->anchor_count && !r->kind){
             unsigned freq[256]={0};int solid=0;
             for(unsigned j=0;j<r->w*r->h;j++){
                 Byte v=r->pixels[j];
@@ -358,6 +374,7 @@ static void index_records(void){
                     fog->next=scene.fog_heads[bucket];scene.fog_heads[bucket]=id;
                 }
             }
+            if(fog_only)continue;
             int n=scene.link_count++;Link *l=&scene.links[n];
             l->key=key_at(pattern);l->frame=i;l->x=flip?r->w-4-a->x:a->x;
             l->y=a->y;l->flipped=flip;
@@ -427,13 +444,14 @@ static void sample_frame(void){
     }
 }
 void world_close(void){
+    free(direct_scene.previous_screen);
     memset(&direct_scene,0,sizeof(direct_scene));
     units.valid=commands_indexed=0;
     gpu_match_close();
     if(perf.log)fclose(perf.log);
     memset(&perf,0,sizeof(perf));
     if(scene.textures[0])glDeleteTextures(10,scene.textures);
-    free_records(0);free(scene.dialog_screen);free(scene.fog);free(scene.tile_ids);free(scene.land);free(scene.units);free(scene.charms);free(scene.display_charms);memset(&scene,0,sizeof(scene));
+    free_records(0);free(scene.dialog_screen);free(scene.fog);free(scene.shroud);free(scene.tile_ids);free(scene.land);free(scene.units);free(scene.charms);free(scene.display_charms);memset(&scene,0,sizeof(scene));
 }
 void world_init(GLuint program,int width,int height){
     if(!program || glGetUniformLocation(program,"WorldArt")<0)return;
@@ -447,19 +465,21 @@ void world_init(GLuint program,int width,int height){
     scene.w=width;scene.h=height;scene.era=-1;scene.common_count=scene.count;
     GLint unit_map_size=glGetUniformLocation(program,"UnitMapSize");
     unit_table_rows=unit_map_size<0?0:(UNIT_DRAW_LIMIT*2+width-1)/width;
+    scene.shroud=calloc((size_t)width*height,1);
     scene.fog=calloc((size_t)width*height,1);
     scene.land=calloc((size_t)width*height,4);scene.units=calloc((size_t)width*(height+unit_table_rows),4);
     scene.tile_ids=calloc((size_t)(width/32+1)*(height/32+1),sizeof(int));
     scene.charms=calloc((size_t)width*height,4);
     scene.display_charms=calloc((size_t)width*height,4);
-    if(!scene.fog || !scene.tile_ids || !scene.land || !scene.units || !scene.charms || !scene.display_charms){world_close();return;}
+    if(!scene.shroud || !scene.fog || !scene.tile_ids || !scene.land || !scene.units || !scene.charms || !scene.display_charms){world_close();return;}
     for(int i=0;i<SLOT_COUNT;i++)scene.cache[i].group=PAGE_MISSING;
     glGenTextures(10,scene.textures);glUseProgram(program);
     direct_scene.pass=glGetUniformLocation(program,"DirectPass");
+    direct_scene.command=glGetUniformLocation(program,"DirectCommand");
     direct_scene.rect=glGetUniformLocation(program,"DirectRect");
     direct_scene.atlas=glGetUniformLocation(program,"DirectAtlas");
     char option[2]={0};
-    direct_scene.enabled=direct_scene.pass>=0 && direct_scene.rect>=0 && direct_scene.atlas>=0 &&
+    direct_scene.enabled=direct_scene.command>=0 && direct_scene.pass>=0 && direct_scene.rect>=0 && direct_scene.atlas>=0 &&
         GetEnvironmentVariableA("WAR2_NATIVE_SPRITE_TEST",option,sizeof(option))==1 && option[0]=='1';
     GLfloat map_size[]={(float)width,(float)(height+unit_table_rows)};
     glUniform2fv(unit_map_size,1,map_size);
@@ -572,17 +592,7 @@ static int page_slot(int group,int page){
 static uint32_t location(Placement p,int slot,int x,int y,int flags){
     return (p.x+x)|((unsigned)(p.y+y)<<8)|((unsigned)(slot+1)<<16)|((uint32_t)flags<<24);
 }
-static int tile_at(const Byte *screen,int pitch,int x,int y){
-    const Byte *first=screen+y*pitch+x;
-    int tint=first[1];
-    if(tint==10 || tint==150){
-        int checker=1;
-        for(int yy=0;yy<32 && checker;yy++)
-            for(int xx=1-(yy&1);xx<32;xx+=2)
-                if(first[yy*pitch+xx]!=tint){checker=0;break;}
-        if(checker)for(int yy=0;yy<32;yy++)for(int xx=1-(yy&1);xx<32;xx+=2)
-            scene.units[(y+yy)*scene.w+x+xx]=(249u<<16)|tint;
-    }
+static int identify_tile(const Byte *screen,int pitch,int x,int y){
     Byte votes[500]={0};int best=-1,high=0,tied=0;
     for(int p=0;p<TILE_PROBES;p++){
         uint32_t key=terrain_key(screen+y*pitch+x,pitch,p);
@@ -593,7 +603,7 @@ static int tile_at(const Byte *screen,int pitch,int x,int y){
             else if(votes[n]==high)tied=1;
         }
     }
-    if(best<0)return 0;
+    if(best<0)return -1;
     /* Similar terrain variants can share every probe left uncovered by a unit. */
     if(tied){
         int most=-1,ambiguous=0;
@@ -611,21 +621,40 @@ static int tile_at(const Byte *screen,int pitch,int x,int y){
             else if(agreed==most)ambiguous=1;
         }
         /* With identical visible runs there is no evidence for either decoration. */
-        if(ambiguous && high<TILE_PROBES)return 0;
+        if(ambiguous && high<TILE_PROBES)return -1;
     }
-    Frame *r=&scene.frame[scene.tile[best]];
     if(high<3){
+        Frame *r=&scene.frame[scene.tile[best]];
         int agreed=0;
         for(int yy=0;yy<32;yy+=2)for(int xx=0;xx<32;xx+=2)
             agreed+=screen[(y+yy)*pitch+x+xx]==r->pixels[32*yy+xx];
-        if(agreed<36)return 0;
+        if(agreed<36)return -1;
     }
+    return best;
+}
+static int tile_at(const Byte *screen,int pitch,int x,int y,int known){
+    const Byte *first=screen+y*pitch+x;
+    int tint=first[1];
+    if(tint==10 || tint==150){
+        int checker=1;
+        for(int yy=0;yy<32 && checker;yy++)
+            for(int xx=1-(yy&1);xx<32;xx+=2)
+                if(first[yy*pitch+xx]!=tint){checker=0;break;}
+        if(checker)for(int yy=0;yy<32;yy++)for(int xx=1-(yy&1);xx<32;xx+=2)
+            scene.units[(y+yy)*scene.w+x+xx]=(249u<<16)|tint;
+    }
+    int best=known>=0?known:identify_tile(screen,pitch,x,y);
+    if(best<0)return 0;
+    Frame *r=&scene.frame[scene.tile[best]];
     Placement pos=r->placements[0];int slot=page_slot(r->group,pos.page);
     if(slot<0)return 0;
+    int residual=0;
     for(int yy=0;yy<32;yy++)for(int xx=0;xx<32;xx++){
         int seen=screen[(y+yy)*pitch+x+xx],hidden=!seen || seen!=r->pixels[32*yy+xx];
+        residual|=seen && hidden;
         scene.land[(y+yy)*scene.w+x+xx]=location(pos,slot,xx,yy,hidden?128:0);
     }
+    if(direct_scene.active)direct_scene.residual[((y-16)/32)*units.terrain.cols+(x-176)/32]=residual;
     return best+1;
 }
 
@@ -634,8 +663,15 @@ static int tile_at(const Byte *screen,int pitch,int x,int y){
 static int map_ground(const Byte *screen,int pitch){
     int cols=(scene.w-192)/32,rows=(scene.h-32)/32;
     int mapped=0;
+    if(direct_scene.active)memset(direct_scene.residual,1,(size_t)cols*rows);
     for(int ty=0;ty<rows;ty++)for(int tx=0;tx<cols;tx++){
-        int id=tile_at(screen,pitch,176+32*tx,16+32*ty);
+        int known=-1;
+        if(direct_scene.active){
+            /* The first sixteen VX4 records are fog masks and have no landscape art. */
+            int index=(units.terrain.ids[ty*cols+tx]&0x7ff)-16;
+            if(index>=0 && index<scene.tile_count)known=index;
+        }
+        int id=tile_at(screen,pitch,176+32*tx,16+32*ty,known);
         scene.tile_ids[ty*cols+tx]=id;
         mapped+=id!=0;
     }
@@ -672,6 +708,31 @@ static int map_ground(const Byte *screen,int pitch){
     }
     return mapped;
 }
+static int edge_covers(const TerrainView *view,unsigned mask,unsigned pixel){
+    return mask==16 || (mask && (view->edges[mask][pixel/8]&(1u<<(pixel%8))));
+}
+
+static void map_native_fog(const TerrainView *view){
+    for(unsigned row=0;row<view->rows;row++)for(unsigned col=0;col<view->cols;col++){
+        unsigned tile=row*view->cols+col;
+        unsigned dim=view->dim[tile],dark=view->dark[tile];
+        int offset=(16+32*row)*scene.w+176+32*col;
+        for(unsigned y=0;y<32;y++,offset+=scene.w){
+            if(!dim || (dark==16 && dim==16)){
+                memset(scene.fog+offset,0,32);
+                memset(scene.shroud+offset,dim && dark==16,32);
+                continue;
+            }
+            for(unsigned x=0;x<32;x++){
+                unsigned pixel=y*32+x;
+                int hidden=edge_covers(view,dark,pixel);
+                scene.shroud[offset+x]=hidden;
+                scene.fog[offset+x]=!hidden && edge_covers(view,dim,pixel)?2-((x^y)&1):0;
+            }
+        }
+    }
+}
+
 static void map_fog(const Byte *screen,int pitch){
     memset(scene.fog,0,(size_t)scene.w*scene.h);
     /* Combat stipples the visible terrain at the fog boundary with black ink.
@@ -870,10 +931,22 @@ static int draw_unit_commands(const Byte *screen,int pitch){
     }
     return drawn;
 }
+/* A visible anchor needs source ink. The last six columns can begin a
+   spaced anchor that crosses into the next tile. */
+static int terrain_anchor_skip(int x,int y){
+    if(!direct_scene.active || x<176)return 0;
+    unsigned col=(unsigned)(x-176)/32,row=(unsigned)(y-16)/32;
+    if(col>=units.terrain.cols || row>=units.terrain.rows)return 0;
+    if(direct_scene.residual[row*units.terrain.cols+col])return 0;
+    int offset=(x-176)%32;
+    return offset<26?26-offset:0;
+}
 /* The shader ignores the high flag bit. It marks verified foreground pixels
    so an obscured unit is compared only against the part Combat actually drew. */
 static void draw_foreground(const Byte *screen,int pitch){
     for(int y=16;y<scene.h-16;y++)for(int x=176;x<scene.w-19;x++){
+        int skip=terrain_anchor_skip(x,y);
+        if(skip){x+=skip-1;continue;}
         int idx=y*scene.w+x;
         if(!screen[y*pitch+x] || scene.units[idx] || scene.charms[idx] || (scene.display_charms[idx]&0x20000000u))continue;
         uint32_t key=key_at(screen+y*pitch+x);
@@ -891,6 +964,8 @@ static void resolve_overlaps(const Byte *screen,int pitch){
     do{
         found=0;
         for(int y=16;y<scene.h-16;y++)for(int x=176;x<scene.w-19;x++){
+            int skip=terrain_anchor_skip(x,y);
+            if(skip){x+=skip-1;continue;}
             int idx=y*scene.w+x;
             if(scene.units[idx] || scene.charms[idx] || (scene.display_charms[idx]&0x20000000u) || !screen[y*pitch+x])continue;
             if(scene.land[idx] && !(scene.land[idx]>>31))continue;
@@ -973,6 +1048,52 @@ static void find_dialog(const Byte *screen,int pitch){
         }
     }
 }
+/* Combat can present an identical battlefield several times between simulation
+   ticks. A changed command, tile, HUD pixel or animated pose invalidates reuse. */
+static int reuse_direct_scene(const Byte *screen,int pitch,int era,DWORD tick){
+    if(!direct_scene.active){
+        direct_scene.previous.valid=0;
+        return 0;
+    }
+    if(!direct_scene.previous_screen){
+        direct_scene.previous_screen=malloc((size_t)scene.w*scene.h);
+        if(!direct_scene.previous_screen)return 0;
+    }
+    UnitBatch *previous=&direct_scene.previous;
+    size_t command_bytes=units.count*sizeof(UnitDraw);
+    size_t tile_bytes=units.terrain.cols*units.terrain.rows*sizeof(*units.terrain.ids);
+    int same=previous->valid && direct_scene.previous_era==era &&
+        (!scene.animated_poses || tick==scene.pose_tick) &&
+        previous->count==units.count && !memcmp(previous->draws,units.draws,command_bytes) &&
+        !memcmp(previous->terrain.ids,units.terrain.ids,tile_bytes) &&
+        previous->terrain.visibility_valid==units.terrain.visibility_valid &&
+        (!units.terrain.visibility_valid ||
+         (!memcmp(previous->terrain.dim,units.terrain.dim,tile_bytes/2) &&
+          !memcmp(previous->terrain.dark,units.terrain.dark,tile_bytes/2) &&
+          !memcmp(previous->terrain.edges,units.terrain.edges,sizeof(units.terrain.edges))));
+    for(int y=0;y<scene.h;y++){
+        Byte *old=direct_scene.previous_screen+(size_t)y*scene.w;
+        const Byte *row=screen+(size_t)y*pitch;
+        if(!previous->valid || memcmp(old,row,scene.w)){
+            memcpy(old,row,scene.w);
+            same=0;
+        }
+    }
+    if(!same){
+        previous->valid=1;
+        previous->count=units.count;
+        memcpy(previous->draws,units.draws,command_bytes);
+        memcpy(previous->terrain.ids,units.terrain.ids,tile_bytes);
+        previous->terrain.visibility_valid=units.terrain.visibility_valid;
+        if(units.terrain.visibility_valid){
+            memcpy(previous->terrain.dim,units.terrain.dim,tile_bytes/2);
+            memcpy(previous->terrain.dark,units.terrain.dark,tile_bytes/2);
+            memcpy(previous->terrain.edges,units.terrain.edges,sizeof(units.terrain.edges));
+        }
+        direct_scene.previous_era=era;
+    }
+    return same;
+}
 void world_update(const Byte *screen,int pitch,const int *palette){
     if(!scene.ready || !palette || pitch<scene.w)return;
     LARGE_INTEGER begin;
@@ -992,14 +1113,11 @@ void world_update(const Byte *screen,int pitch,const int *palette){
     int previous_w=scene.dialog_w,previous_h=scene.dialog_h;
     if(era>=0 && scene.dialog_uniform>=0)find_dialog(screen,pitch);
     else scene.dialog_w=scene.dialog_h=0;
-    direct_scene.active=direct_scene.enabled && era>=0 && units.valid && !scene.dialog_w;
-    if(direct_scene.active){
-        scene.generation++;
-        scene.pose_tick=GetTickCount()/140;
-        goto timing;
-    }
+    direct_scene.active=direct_scene.enabled && era>=0 && units.valid && !scene.dialog_w &&
+        units.terrain.cols==(unsigned)(scene.w-192)/32 && units.terrain.rows==(unsigned)(scene.h-32)/32;
     update_dialog_skin(screen,pitch);
     DWORD tick=GetTickCount()/140;
+    if(reuse_direct_scene(screen,pitch,era,tick))goto timing;
     if(scene.dialog_w){
         if(!scene.dialog_screen)scene.dialog_screen=malloc((size_t)scene.w*scene.h);
         if(scene.dialog_screen){
@@ -1035,7 +1153,8 @@ void world_update(const Byte *screen,int pitch,const int *palette){
     memset(scene.charms,0,bytes);memset(scene.land,0,bytes);memset(scene.units,0,bytes);
     int tiles=0,sprites=0,portraits=0;
     if(era>=0){
-        map_fog(screen,pitch);
+        if(direct_scene.active && units.terrain.visibility_valid)map_native_fog(&units.terrain);
+        else map_fog(screen,pitch);
         tiles=map_ground(screen,pitch);
         if(match_begin())match_dispatch(screen,pitch);
         draw_foreground(screen,pitch);
@@ -1043,6 +1162,8 @@ void world_update(const Byte *screen,int pitch,const int *palette){
         for(int y=16;y<scene.h-16;y++){
             const Byte *row=screen+y*pitch;
             for(int x=y>=160?0:176;x<scene.w-19;x++){
+                int skip=terrain_anchor_skip(x,y);
+                if(skip){x+=skip-1;continue;}
                 if(!row[x])continue;
                 if(scene.units[y*scene.w+x] || (scene.display_charms[y*scene.w+x]&0x20000000u))continue;
                 if(x>=176 && (!scene.land[y*scene.w+x] || scene.land[y*scene.w+x]>>31)){
@@ -1187,12 +1308,18 @@ void world_update(const Byte *screen,int pitch,const int *palette){
             }
         }
     }
-    if(era>=0){
+    if(direct_scene.active && units.terrain.visibility_valid){
+        for(int y=16;y<scene.h-16;y++)for(int x=176;x<scene.w-16;x++){
+            int idx=y*scene.w+x;
+            if(!scene.shroud[idx])continue;
+            scene.land[idx]=scene.display_charms[idx]=0;
+            scene.units[idx]=(249u<<16)|screen[y*pitch+x];
+        }
+    }else if(era>=0){
         preserve_shroud(screen,pitch);
-
     }
     if(tiles && sprites && (!scene.reported || (portraits && scene.reported==1))){
-        char info[128];snprintf(info,sizeof(info),"%s: %d terrain tiles, %d sprites, %d portraits",folders[era+1],tiles,sprites,portraits);
+        char info[128];snprintf(info,sizeof(info),"%s: %d terrain tiles, %d sprites, %d portraits (%s)",folders[era+1],tiles,sprites,portraits,direct_scene.active?(units.terrain.visibility_valid?"Combat tiles and visibility":"Combat tile IDs"):"framebuffer lookup");
         log_event(info);scene.reported=portraits?2:1;
     }
     for(int i=0;i<2;i++){
@@ -1235,6 +1362,7 @@ void world_draw_direct(int remastered){
         int slot=page_slot(r->group,p.page);
         if(slot<0)continue;
         int x=d->x-(d->flipped?(int)r->w-r->crop_x:r->crop_x);
+        glUniform1i(direct_scene.command,i);
         glUniform4f(direct_scene.rect,x,d->y-r->crop_y,r->w,r->h);
         glUniform4f(direct_scene.atlas,p.x,p.y,slot+1,d->team+(d->flipped?8:0));
         glDrawElements(GL_TRIANGLES,6,GL_UNSIGNED_SHORT,0);

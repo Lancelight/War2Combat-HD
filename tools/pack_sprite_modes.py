@@ -9,7 +9,7 @@ import numpy as np
 from PIL import Image
 
 from native import indexed, make_lut, save_grp
-from pack_direct import STRUCTURES
+from pack_direct import MOBILE_STOCK, STRUCTURES
 from pack import grp_frames, write_record
 
 
@@ -97,6 +97,10 @@ def build(classic, atlas, output):
             stock = (classic/path).read_bytes()
             # Identical original files share a runtime identity.
             package.setdefault(stock,target.read_bytes())
+    # Corpse commands already use the same tight GRP bounds as the stock atlas.
+    for stem in sorted(MOBILE_STOCK):
+        stock = (classic / 'art/unit/other' / (stem + '.grp')).read_bytes()
+        package.setdefault(stock, stock)
     with (output/'sprite-modes.grpbin').open('wb') as stream:
         stream.write(b'W2MOD001'+struct.pack('<I',len(package)))
         for stock, remastered in package.items():
