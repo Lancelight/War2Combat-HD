@@ -230,6 +230,13 @@ static void cache_building_fringe(Frame *r){
     }
     r->building_fringe=1;
 }
+static int is_resource_frame(const char *name){
+    static const char folder[]="art/unit/other/";
+    if(strncmp(name,folder,sizeof(folder)-1))return 0;
+    const char *stem=name+sizeof(folder)-1;
+    if(stem[0] && stem[1]=='_')stem+=2;
+    return !strncmp(stem,"mine.grp:",9) || !strncmp(stem,"patch.grp:",10);
+}
 static void index_records(void){
     commands_indexed=units.valid;
     memset(unit_frame,-1,sizeof(unit_frame));
@@ -279,10 +286,11 @@ static void index_records(void){
                     if(!sprite_is_building(body) || sprite_building_reference(body,frame,r->pixels,r->w,r->h,r->crop_x,r->crop_y))
                         unit_frame[body][frame]=i;
                 }
-                /* Placement previews and remembered buildings can occur outside
-                   the current world pass. Keep their matching references. */
                 if(!sprite_is_building(body))continue;
                 cache_building_fringe(r);
+                /* Neutral resources can be visible without a building draw command,
+                   including their last seen appearance under fog. */
+                if(!is_resource_frame(r->name))continue;
             }
         }
         /* Mine frames share the rock face. Only the cart and entrance identify occupancy. */
