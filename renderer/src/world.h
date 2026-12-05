@@ -9,5 +9,7 @@ int world_has_unit_commands(void);
 void world_close(void);
 void world_update(const unsigned char *screen,int pitch,const int *palette);
 void world_draw_direct(int remastered);
+int world_select_gameplay(const int *palette);
+void world_draw_gameplay(void);
 void world_present(void);
 #endif

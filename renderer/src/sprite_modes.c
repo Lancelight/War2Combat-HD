@@ -84,9 +84,10 @@ static void __cdecl draw_buildings(void){
     in_building_pass=0;
 }
 static CRITICAL_SECTION batch_lock;
-static int capture_terrain;
+static int capture_terrain,capture_gameplay;
 
 static void copy_view(TerrainView *dest,const TerrainView *source){
+    dest->era=source->era;
     dest->cols=source->cols;
     dest->rows=source->rows;
     unsigned count=source->cols*source->rows;
@@ -110,6 +111,7 @@ static void snapshot_terrain(TerrainView *view){
     view->visibility_valid=0;
     if(!tiles || !side || side>MAP_SIDE_LIMIT || x>=side || y>=side ||
        !cols || !rows || cols>side-x || rows>side-y)return;
+    view->era=word_at(combat_base+0xacc10);
     view->cols=cols;
     view->rows=rows;
     for(unsigned row=0;row<rows;row++)
@@ -150,12 +152,82 @@ static void snapshot_terrain(TerrainView *view){
     view->visibility_valid=1;
 }
 
+/* Read the visibility grids for this player. A partially shrouded square is
+   black at minimap resolution. The viewport retains the detailed edge mask. */
+static void snapshot_minimap(MinimapView *map,const TerrainView *view){
+    map->side=0;
+    if(!view->visibility_valid)return;
+    unsigned side=word_at(combat_base+0xacbdc);
+    const WORD *tiles=*(const WORD **)(combat_base+0xad5cc);
+    const BYTE *dim=*(const BYTE **)(combat_base+0xad5b8);
+    const BYTE *dark=*(const BYTE **)(combat_base+0xad5e0);
+    int reveal=dword_at(combat_base+0xad98c)&1;
+    map->camera_x=word_at(combat_base+0xabefa);
+    map->camera_y=word_at(combat_base+0xabef8);
+    for(unsigned i=0;i<side*side;i++){
+        unsigned tile=tiles[i]&0x7ff;
+        map->cells[i]=reveal || !dim[i]?tile:dark[i]?0:tile|0x8000;
+    }
+    map->side=side;
+}
+
+int sprite_gameplay_active(void){
+    return InterlockedCompareExchange(&units_ready,0,0) && word_at(combat_base+0xae430)==3;
+}
+
+/* Combat populates the command panel after selection or target mode changes.
+   Capture the same visible icon controls used by its command button painter. */
+static void snapshot_command_panel(GameplayHud *hud,unsigned player){
+    const BYTE *panel=*(const BYTE **)(combat_base+0xbdc70);
+    if(!panel || !(dword_at(panel+0x18)&8))return;
+    int ramp=combat_base[0xa48bc+player]-208;
+    hud->command_team=ramp>=0 && ramp<=28 && ramp%4==0?ramp/4:0;
+    const BYTE *button=*(const BYTE **)(panel+0x46);
+    for(;button && hud->command_count<9;button=*(const BYTE *const *)button){
+        if(!(dword_at(button+0x18)&8) || dword_at(button+0x2e)!=(DWORD)(combat_base+0x45280))continue;
+        unsigned icon=word_at(button+0x24);
+        if(icon>=256)continue;
+        unsigned i=hud->command_count++;
+        hud->commands[i].frame=icon;
+        hud->commands[i].x=(short)word_at(panel+4)+(short)word_at(button+4)+4;
+        /* The command panel has its own surface at the bottom of the sidebar. */
+        hud->commands[i].y=336+(short)word_at(button+6)+4;
+    }
+}
+static void snapshot_selection(GameplayHud *hud){
+    for(int i=0;i<9;i++){
+        const BYTE *u=*(const BYTE **)(combat_base+0xbb7fc+4*i);
+        if(!u || u[39]>104)continue;
+        unsigned id=u[39];
+        SelectedUnit *s=&hud->selected[hud->selected_count++];
+        s->frame=word_at(combat_base+0xa3d58+16*id);
+        int color=u[45]<16?combat_base[0xa48bc+u[45]]-208:-1;
+        s->team=color>=0 && color<=28 && color%4==0?color/4:0;
+        if(*(const void **)(combat_base+0xbdcd4)){
+            unsigned string_id=word_at(combat_base+0xa3d5c+16*id);
+            const char *name=((const char *(__cdecl *)(unsigned))(combat_base+0x4a650))(string_id);
+            if(name)snprintf(s->name,sizeof(s->name),"%s",name);
+        }
+        s->hp=word_at(u+34);
+        s->max_hp=word_at(combat_base+0xcfd34+2*id);
+        s->tile_x=word_at(u+24);s->tile_y=word_at(u+26);
+        s->width=word_at(combat_base+0xcee1c+4*id);
+        s->height=word_at(combat_base+0xcee1e + 4*id);
+    }
+}
 void sprite_units_snapshot(UnitBatch *dest){
     dest->valid=dest->count=0;
     dest->terrain.cols=dest->terrain.rows=0;
     if(!InterlockedCompareExchange(&units_ready,0,0))return;
     EnterCriticalSection(&batch_lock);
     copy_view(&dest->terrain,&published.terrain);
+    if(capture_gameplay){
+        dest->minimap.side=published.minimap.side;
+        dest->minimap.camera_x=published.minimap.camera_x;
+        dest->minimap.camera_y=published.minimap.camera_y;
+        memcpy(dest->minimap.cells,published.minimap.cells,published.minimap.side*published.minimap.side*sizeof(*dest->minimap.cells));
+    }
+    dest->hud=published.hud;
     dest->valid=published.valid;
     dest->count=published.count;
     memcpy(dest->draws,published.draws,dest->count*sizeof(UnitDraw));
@@ -175,8 +247,27 @@ static void __cdecl draw_units(void){
     native_units();
     in_unit_pass=0;
     EnterCriticalSection(&batch_lock);
-    if(capture_terrain && writing.valid)snapshot_terrain(&published.terrain);
-    else published.terrain.cols=published.terrain.rows=0;
+    if(capture_terrain && writing.valid){
+        snapshot_terrain(&published.terrain);
+    }else published.terrain.cols=published.terrain.rows=0;
+    if(capture_gameplay && writing.valid){
+        snapshot_minimap(&published.minimap,&published.terrain);
+        GameplayHud *hud=&published.hud;
+        unsigned player=combat_base[0xacb18];
+        memset(hud,0,sizeof(*hud));
+        if(player<16){
+            /* Combat keeps separate running totals for its animated counters. */
+            hud->gold=dword_at(combat_base+0xbe124);
+            hud->lumber=dword_at(combat_base+0xbe110);
+            hud->oil=dword_at(combat_base+0xbe160);
+            hud->food=(unsigned short)(word_at(combat_base+0xada7c+2*player)-word_at(combat_base+0xadefc+2*player));
+            hud->capacity=min(200,word_at(combat_base+0xadc1c+2*player));
+            hud->orc=combat_base[0xabb2c]!=0;
+            snapshot_selection(hud);
+            snapshot_command_panel(hud,player);
+        }
+    }
+
     published.valid=writing.valid;
     published.count=writing.count;
     memcpy(published.draws,writing.draws,writing.count*sizeof(UnitDraw));
@@ -213,18 +304,37 @@ static void record_body(UnitBatch *batch,const SpritePair *pair,const BYTE *unit
         y-word_at(pair->remastered+4)/2+rect[1],flipped,color/4};
 }
 
+typedef void (__cdecl *SpriteRaster)(int,int,const void *,const void *);
+static void __cdecl skip_sprite_pixels(int x,int y,const void *frame,const void *clip){
+    (void)x;(void)y;(void)frame;(void)clip;
+}
+
+/* The game thread owns this direction table. Keep its visibility result,
+   clipping flags and selection side effects while the GPU owns this body. */
+static int draw_mapped_body(int a,void *unit,const SpritePair *pair,int frame){
+    unsigned direction=((const BYTE *)unit)[10];
+    if(!capture_gameplay || !sprite_gameplay_active() || combat_base[0xbf17d]!=1 || direction>=8)
+        return combat_draw(a,unit,pair->remastered,frame);
+    SpriteRaster volatile *entry=(SpriteRaster volatile *)(combat_base+0xa487c)+direction;
+    SpriteRaster original=*entry;
+    *entry=skip_sprite_pixels;
+    int drawn=combat_draw(a,unit,pair->remastered,frame);
+    *entry=original;
+    return drawn;
+}
+
 static int __cdecl draw_sprite(int a,void *unit,const BYTE *grp,int frame){
     const BYTE *u=unit;
     SpritePair *pair=selected_pair(grp);
     if(in_building_pass && pair && pair->body_id && u && sprite_is_building(pair->body_id-1)){
-        int drawn=combat_draw(a,unit,pair->remastered,frame);
+        int drawn=draw_mapped_body(a,unit,pair,frame);
         if(drawn&255)record_body(&buildings,pair,u,(BYTE)frame);
         return drawn;
     }
     if(in_unit_pass && pair && pair->body_id && u && combat_base[0xbf17d]==1){
         if(u[39]==2 && (u[43]==2 || u[43]==105 || u[43]==106))
             pair=worker_pairs[worker_cargo(u[117])];
-        int drawn=combat_draw(a,unit,pair->remastered,frame);
+        int drawn=draw_mapped_body(a,unit,pair,frame);
         if(drawn&255){
             record_body(&writing,pair,u,(BYTE)frame);
             if(first_body_repaint && graphics_menu_request_sprite_refresh())first_body_repaint=0;
@@ -433,6 +543,8 @@ void sprite_modes_install(void){
         combat_base=game;
         char option[2]={0};
         capture_terrain=GetEnvironmentVariableA("WAR2_NATIVE_SPRITE_TEST",option,sizeof(option))==1 && option[0]=='1';
+        capture_gameplay=GetEnvironmentVariableA("WAR2_GAMEPLAY_RENDERER",option,sizeof(option))==1 && option[0]=='1';
+        capture_terrain|=capture_gameplay;
         for(unsigned i=0;i<4;i++){
             BYTE *call=game+building_calls[i];
             DWORD prior;

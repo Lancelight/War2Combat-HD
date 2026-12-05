@@ -64,6 +64,17 @@ static int unit_table_rows;
 static UnitBatch units;
 static int commands_indexed;
 static struct {
+    int enabled, active, catalog_ready;
+    MinimapView previous_map;
+    unsigned previous_cols,previous_rows;
+    PFNGLBLENDFUNCPROC blend;
+    PFNGLDISABLEPROC disable;
+    uint32_t tile[MAP_SIDE_LIMIT*MAP_SIDE_LIMIT];
+    uint32_t map_pixels[MAP_SIDE_LIMIT*MAP_SIDE_LIMIT],tile_colors[500];
+    int portrait[256];
+    GLint map_uniform;
+} gameplay;
+static struct {
     int enabled, active, command;
     GLint pass, rect, atlas;
     Byte *previous_screen;
@@ -444,6 +455,7 @@ static void sample_frame(void){
     }
 }
 void world_close(void){
+    memset(&gameplay,0,sizeof(gameplay));
     free(direct_scene.previous_screen);
     memset(&direct_scene,0,sizeof(direct_scene));
     units.valid=commands_indexed=0;
@@ -481,6 +493,11 @@ void world_init(GLuint program,int width,int height){
     char option[2]={0};
     direct_scene.enabled=direct_scene.command>=0 && direct_scene.pass>=0 && direct_scene.rect>=0 && direct_scene.atlas>=0 &&
         GetEnvironmentVariableA("WAR2_NATIVE_SPRITE_TEST",option,sizeof(option))==1 && option[0]=='1';
+    gameplay.map_uniform=glGetUniformLocation(program,"GameplayMinimap");
+    gameplay.blend=(PFNGLBLENDFUNCPROC)GetProcAddress(g_oglu_hmodule,"glBlendFunc");
+    gameplay.disable=(PFNGLDISABLEPROC)GetProcAddress(g_oglu_hmodule,"glDisable");
+    gameplay.enabled=gameplay.blend && gameplay.disable && gameplay.map_uniform>=0 && direct_scene.command>=0 && direct_scene.atlas>=0 && direct_scene.rect>=0 && direct_scene.pass>=0 &&
+        GetEnvironmentVariableA("WAR2_GAMEPLAY_RENDERER",option,sizeof(option))==1 && option[0]=='1';
     GLfloat map_size[]={(float)width,(float)(height+unit_table_rows)};
     glUniform2fv(unit_map_size,1,map_size);
     const char *names[]={"WorldLand","WorldUnits","WorldArt","WorldMasks"};
@@ -1370,3 +1387,5 @@ void world_draw_direct(int remastered){
     glUniform1i(direct_scene.pass,0);
     glActiveTexture(GL_TEXTURE0);
 }
+
+#include "gameplay.h"

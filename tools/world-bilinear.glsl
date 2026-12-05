@@ -37,7 +37,7 @@ void main()
 {
     gl_Position = MVPMatrix * VertexCoord;
     TEX0.xy = TexCoord.xy;
-    if(DirectPass==2){
+    if(DirectPass==2 || DirectPass==4 || DirectPass==5 || DirectPass==6 || DirectPass==7){
         vec2 corner=VertexCoord.xy*vec2(.5,-.5)+.5;
         vec2 pt=DirectRect.xy+corner*DirectRect.zw;
         gl_Position=vec4(pt/InputSize*vec2(2.,-2.)+vec2(-1.,1.),0.,1.);
@@ -77,6 +77,7 @@ uniform sampler2D WorldLand, WorldUnits, WorldArt, WorldMasks, OrcSidebar;
 uniform int WorldReady, DirectPass;
 uniform vec4 DirectRect, DirectAtlas;
 uniform int DirectCommand;
+uniform vec4 GameplayMinimap;
 uniform vec4 NativeDialog;
 uniform int DialogFaction;
 uniform sampler2D DialogArt, DialogMap;
@@ -311,7 +312,73 @@ void drawScene(out vec4 pixel)
 
     pixel = vec4(result * (1./(wtm+wml+wmm+wmr+wbm)), 1.0);
 }
+bool gameplayMask(float mask,vec2 local){
+    if(mask<.5)return false;
+    if(mask>15.5)return true;
+    float bit=local.y*32.+local.x;
+    vec2 addr=vec2(floor(bit/32.),floor((InputSize.y-32.)/32.)+mask);
+    vec4 bytes=floor(COMPAT_TEXTURE(WorldLand,(addr+.5)/InputSize)*255.+.5);
+    float lane=mod(floor(bit/8.),4.);
+    float byteValue=lane<1.?bytes.r:lane<2.?bytes.g:lane<3.?bytes.b:bytes.a;
+    return mod(floor(byteValue/exp2(mod(bit,8.))),2.)>.5;
+}
 void main(){
+    if(DirectPass==7){
+        vec2 pt=DirectRect.xy+TEX0.xy;
+        if(any(lessThan(pt,vec2(176.,16.))) || any(greaterThanEqual(pt,InputSize-16.)))discard;
+        vec2 edge=min(TEX0.xy,DirectRect.zw-TEX0.xy);
+        if(min(edge.x,edge.y)>=1.)discard;
+        FragColor=vec4(0.,1.,0.,1.);return;
+    }
+    if(DirectPass==6){
+        FragColor=worldLayer(vec4(DirectAtlas.xy+floor(TEX0.xy),DirectAtlas.zw),fract(TEX0.xy));
+        return;
+    }
+    if(DirectPass==5){
+        vec2 ink=COMPAT_TEXTURE(HudFont,(DirectAtlas.xy+TEX0.xy)/256.).rg;
+        float alpha=ink.r+(1.-ink.r)*ink.g;
+        vec3 rgb=mix(vec3(.035),vec3(.99,.83,.14),ink.r/max(alpha,.0001));
+        FragColor=vec4(rgb,alpha);return;
+    }
+    if(DirectPass==3 || DirectPass==4){
+        vec2 pt=DirectPass==3?TEX0.xy*TextureSize:DirectRect.xy+TEX0.xy;
+        vec2 grid=pt-vec2(176.,16.);
+        if(any(lessThan(grid,vec2(0.))) || any(greaterThanEqual(pt,InputSize-16.))){
+            if(DirectPass==4)discard;
+            if(GameplayMinimap.x>0. && all(greaterThanEqual(pt,vec2(24.,24.))) &&
+               all(lessThan(pt,vec2(152.,152.)))){
+                vec2 cell=floor((pt-24.)*GameplayMinimap.x/128.);
+                FragColor=vec4(COMPAT_TEXTURE(WorldCharms,(cell+.5)/InputSize).rgb,1.);
+                return;
+            }
+            if(pt.x<176. && pt.y>=16. && pt.y<464.){
+                vec2 uv=sidebarUV(pt);
+                FragColor=DirectCommand==1?COMPAT_TEXTURE(OrcSidebar,uv):COMPAT_TEXTURE(HumanSidebar,uv);
+            }else FragColor=vec4(0.,0.,0.,1.);
+            return;
+        }
+        vec2 tile=floor(grid/32.),local=mod(floor(grid),32.);
+        vec4 cell=floor(COMPAT_TEXTURE(WorldLand,(tile+.5)/InputSize)*255.+.5);
+        float masks=cell.b+256.*cell.a;
+        bool dim=gameplayMask(mod(masks,32.),local);
+        if(cell.g<1. || (dim && gameplayMask(floor(masks/32.),local))){
+            if(DirectPass==4)discard;
+            FragColor=vec4(0.,0.,0.,1.);return;
+        }
+        vec4 art;
+        if(DirectPass==3){
+            vec2 origin=32.*vec2(mod(cell.r,8.),floor(cell.r/8.));
+            art=worldLayer(vec4(origin+local,cell.g,0.),fract(pt));
+            art.a=1.;
+        }else{
+            vec2 uv=floor(TEX0.xy);
+            if(DirectAtlas.a>=8.)uv.x=DirectRect.z-1.-uv.x;
+            art=worldLayer(vec4(DirectAtlas.xy+uv,DirectAtlas.zw),fract(TEX0.xy));
+        }
+        if(dim)art.rgb*=.5;
+        if(PausedGrayscale!=0)art.rgb=vec3(dot(art.rgb,vec3(.30,.59,.11)));
+        FragColor=art;return;
+    }
     if(DirectPass==2){
         vec2 pt=DirectRect.xy+TEX0.xy;
         if(any(lessThan(pt,vec2(176.,16.))) || any(greaterThanEqual(pt,InputSize-16.)))discard;
