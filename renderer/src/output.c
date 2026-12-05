@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include "opengl_utils.h"
 
-static GLuint target, color;
+static GLuint target, color, paused_target, paused_color;
 static GLint wide, high;
 static PFNGLBLITFRAMEBUFFERPROC blit;
 
@@ -34,7 +34,9 @@ void output_close(void)
     InterlockedExchange(&lobby_output_available, FALSE);
     if(target) glDeleteFramebuffers(1,&target);
     if(color) glDeleteTextures(1,&color);
-    target=color=0;
+    if(paused_target) glDeleteFramebuffers(1,&paused_target);
+    if(paused_color) glDeleteTextures(1,&paused_color);
+    target=color=paused_target=paused_color=0;
 }
 
 void output_init(void)
@@ -64,6 +66,38 @@ void output_begin(void)
     if(!target) return;
     glBindFramebuffer(GL_FRAMEBUFFER,target);
     glViewport(0,0,wide,high);
+}
+
+/* Keep the last gameplay frame separate from the composited dialog. A smaller
+   child dialog can then expose clean pixels from behind its parent. */
+BOOL output_paused_background(BOOL capture)
+{
+    if(!target)return FALSE;
+    if(!paused_target){
+        GLint binding;
+        get_integer(GL_TEXTURE_BINDING_2D,&binding);
+        glGenTextures(1,&paused_color);
+        glBindTexture(GL_TEXTURE_2D,paused_color);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,wide,high,0,GL_RGBA,GL_UNSIGNED_BYTE,NULL);
+        glBindTexture(GL_TEXTURE_2D,binding);
+        glGenFramebuffers(1,&paused_target);
+        glBindFramebuffer(GL_FRAMEBUFFER,paused_target);
+        glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,paused_color,0);
+        if(glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE){
+            glDeleteFramebuffers(1,&paused_target);
+            glDeleteTextures(1,&paused_color);
+            paused_target=paused_color=0;
+            glBindFramebuffer(GL_FRAMEBUFFER,target);
+            return FALSE;
+        }
+    }
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,capture?target:paused_target);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,capture?paused_target:target);
+    blit(0,0,wide,high,0,0,wide,high,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+    glBindFramebuffer(GL_FRAMEBUFFER,target);
+    return TRUE;
 }
 
 void output_end(int x,int y,int w,int h)

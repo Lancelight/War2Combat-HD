@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "unit_draws.h"
+#include "gameplay_mode.h"
 #define SLOT_COUNT 64
 #define PAGE_SIZE 1280
 #define ATLAS_SIZE (PAGE_SIZE*8)
@@ -51,7 +52,7 @@ static struct {
     Link sparse[256];
     int sparse_head[256];
     unsigned char palettes[4][768];
-    GLint time_uniform,gray_uniform,dialog_uniform;
+    GLint time_uniform,water_tileset_uniform,gray_uniform,dialog_uniform;
     Byte *dialog_screen;
     int dialog_id,dialog_x,dialog_y,dialog_w,dialog_h,dialog_cached,animated_poses;
     DWORD pose_tick;
@@ -66,13 +67,14 @@ static int commands_indexed;
 static struct {
     int enabled, active, catalog_ready;
     MinimapView previous_map;
-    unsigned previous_cols,previous_rows;
+    unsigned previous_cols,previous_rows,terrain_cols,terrain_rows;
+    unsigned char terrain_edges[16][128];
     PFNGLBLENDFUNCPROC blend;
     PFNGLDISABLEPROC disable;
     uint32_t tile[MAP_SIDE_LIMIT*MAP_SIDE_LIMIT];
     uint32_t map_pixels[MAP_SIDE_LIMIT*MAP_SIDE_LIMIT],tile_colors[500];
     int portrait[256];
-    GLint map_uniform;
+    GLint map_uniform,view_uniform;
 } gameplay;
 static struct {
     int enabled, active, command;
@@ -82,7 +84,7 @@ static struct {
     int previous_era;
     Byte residual[MAP_SIDE_LIMIT*MAP_SIDE_LIMIT];
 } direct_scene;
-static int unit_frame[BODY_TYPES][BODY_FRAMES];
+static int unit_frame[DRAW_TYPES][BODY_FRAMES];
 void world_snapshot_units(void){sprite_units_snapshot(&units);}
 int world_has_unit_commands(void){return units.valid && scene.ready;}
 
@@ -494,10 +496,11 @@ void world_init(GLuint program,int width,int height){
     direct_scene.enabled=direct_scene.command>=0 && direct_scene.pass>=0 && direct_scene.rect>=0 && direct_scene.atlas>=0 &&
         GetEnvironmentVariableA("WAR2_NATIVE_SPRITE_TEST",option,sizeof(option))==1 && option[0]=='1';
     gameplay.map_uniform=glGetUniformLocation(program,"GameplayMinimap");
+    gameplay.view_uniform=glGetUniformLocation(program,"GameplayView");
     gameplay.blend=(PFNGLBLENDFUNCPROC)GetProcAddress(g_oglu_hmodule,"glBlendFunc");
     gameplay.disable=(PFNGLDISABLEPROC)GetProcAddress(g_oglu_hmodule,"glDisable");
     gameplay.enabled=gameplay.blend && gameplay.disable && gameplay.map_uniform>=0 && direct_scene.command>=0 && direct_scene.atlas>=0 && direct_scene.rect>=0 && direct_scene.pass>=0 &&
-        GetEnvironmentVariableA("WAR2_GAMEPLAY_RENDERER",option,sizeof(option))==1 && option[0]=='1';
+        gameplay_renderer_requested(direct_scene.enabled);
     GLfloat map_size[]={(float)width,(float)(height+unit_table_rows)};
     glUniform2fv(unit_map_size,1,map_size);
     const char *names[]={"WorldLand","WorldUnits","WorldArt","WorldMasks"};
@@ -553,6 +556,7 @@ void world_init(GLuint program,int width,int height){
     init_dialog_skin(program);
     scene.dialog_uniform=glGetUniformLocation(program,"NativeDialog");
     scene.gray_uniform=glGetUniformLocation(program,"PausedGrayscale");
+    scene.water_tileset_uniform=glGetUniformLocation(program,"WaterTileset");
     scene.time_uniform=glGetUniformLocation(program,"WorldTime");
     scene.ready=glGetError()==GL_NO_ERROR;
     glUniform1i(glGetUniformLocation(program,"WorldReady"),scene.ready);
@@ -562,20 +566,23 @@ void world_init(GLuint program,int width,int height){
 }
 static int detect_era(const int *palette){
     int best=-1,low=1000000;
-    scene.grayscale=1;
+    int grayscale=1;
     for(int i=32;i<200;i++){
         unsigned rgb=palette[i];
-        if((rgb&255)!=((rgb>>8)&255) || (rgb&255)!=((rgb>>16)&255)){scene.grayscale=0;break;}
+        if((rgb&255)!=((rgb>>8)&255) || (rgb&255)!=((rgb>>16)&255)){grayscale=0;break;}
     }
     for(int e=0;e<4;e++){
         int error=0;
         for(int i=32;i<200;i++){
             const Byte *p=scene.palettes[e]+3*i;
             int gray=(30*p[0]+59*p[1]+11*p[2])*4/100;
-            for(int c=0;c<3;c++)error+=abs(((palette[i]>>(8*c))&255)-(scene.grayscale?gray:4*p[c]));
+            for(int c=0;c<3;c++)error+=abs(((palette[i]>>(8*c))&255)-(grayscale?gray:4*p[c]));
         }
         if(error<low){best=e;low=error;}
     }
+    /* Only a recognized paused terrain palette should desaturate HD art.
+       Movies and menus obtain their colors directly from the native palette. */
+    scene.grayscale=grayscale && low<7000;
     return low<7000?best:-1;
 }
 static int upload_page(int group,int page,int slot){
@@ -1035,34 +1042,13 @@ static void preserve_shroud(const Byte *screen,int pitch){
         }
     }
 }
-/* Combat paints opaque modal panels over the battlefield. The corner runs
-   are taken from both factions' five indexed dialog background bitmaps. */
+#include "native_panel.h"
 static void find_dialog(const Byte *screen,int pitch){
-    static const struct {int w,h;uint32_t corner[4];} panels[]={
-        {256,288,{0x65646364u,0x64646464u,0x60606060u,0x62616161u}},
-        {256,288,{0x88878786u,0x84848384u,0x82828281u,0x81818181u}},
-        {288,256,{0x65656666u,0x63636363u,0x60606060u,0x60606060u}},
-        {288,256,{0x88878786u,0x89858282u,0x82828282u,0x80808080u}},
-        {288,128,{0x66666767u,0x64646464u,0x61606060u,0x60616161u}},
-        {288,128,{0x8ceeeeeeu,0x8c8bababu,0x80808081u,0x82828282u}},
-        {352,352,{0x6a6a6a6bu,0x6b6b6c6bu,0x60606060u,0x61616262u}},
-        {352,352,{0x8ceeeeeeu,0xeeeeeeeeu,0x80808081u,0x82828282u}},
-        {384,256,{0x61616263u,0x64656564u,0x60626261u,0x60606060u}},
-        {384,256,{0x89888887u,0x86858686u,0x82828281u,0x82828282u}},
-    };
-    scene.dialog_w=scene.dialog_h=0;
-    for(unsigned i=0;i<sizeof(panels)/sizeof(*panels);i++){
-        int w=panels[i].w,h=panels[i].h;
-        int x=(scene.w+160-w)/2,y=(scene.h-h)/2;
-        if(x<176 || y<0 || x+w>scene.w || y+h>scene.h)continue;
-        const Byte *p=screen+y*pitch+x;
-        const uint32_t *key=panels[i].corner;
-        int hits=(key_at(p+pitch+4)==key[0])+(key_at(p+2*pitch+w-8)==key[1])+
-            (key_at(p+(h-3)*pitch+4)==key[2])+(key_at(p+(h-2)*pitch+w-8)==key[3]);
-        if(hits>=3){
-            scene.dialog_id=i;scene.dialog_x=x;scene.dialog_y=y;scene.dialog_w=w;scene.dialog_h=h;
-            return;
-        }
+    int w=0,h=0;
+    int id=native_panel_id(screen,pitch,scene.w,scene.h,&w,&h);
+    scene.dialog_w=w;scene.dialog_h=h;
+    if(id>=0){
+        scene.dialog_id=id;scene.dialog_x=(scene.w+160-w)/2;scene.dialog_y=(scene.h-h)/2;
     }
 }
 /* Combat can present an identical battlefield several times between simulation
@@ -1357,14 +1343,22 @@ timing:
 void world_present(void){
     sample_frame();
     if(scene.ready){
-        if(direct_scene.enabled)glUniform1i(direct_scene.pass,direct_scene.active);
+        if(direct_scene.pass>=0)glUniform1i(direct_scene.pass,direct_scene.active);
         if(dialog_skin.ready)glUniform1i(dialog_skin.uniform,1+(scene.dialog_id&1));
         glUniform4f(scene.dialog_uniform,scene.dialog_x,scene.dialog_y,scene.dialog_w,scene.dialog_h);
+        glUniform1i(scene.water_tileset_uniform,scene.era);
         glUniform1f(scene.time_uniform,(GetTickCount()%60000)/1000.0f);
         glUniform1i(scene.gray_uniform,scene.grayscale);
     }
 }
 
+
+/* All recognized Combat match panels are opaque within their bounds. */
+int world_overlay_dialog(void){
+    if(!scene.ready || !gameplay.enabled || !scene.dialog_w || !scene.dialog_h)return 0;
+    glUniform1i(direct_scene.pass,16);
+    return 1;
+}
 
 /* The scale VAO supplies a unit quad. Draw in Combat submission order. */
 void world_draw_direct(int remastered){

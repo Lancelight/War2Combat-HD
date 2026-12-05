@@ -57,6 +57,19 @@ class Atlas:
         im.paste(self.crop(key,mode),tuple(item['spriteSourceSize'][k] for k in ('x','y')))
         return im.resize(size,RESAMPLE)
 
+def portrait_team_mask(picture, mask, classic):
+    # The HD sheets use purple team markings on faces, but other icons
+    # use red. Identify the convention from the original player-color area.
+    owner = Image.fromarray(((classic >= 208) & (classic <= 211)).astype(np.uint8))
+    reference = np.asarray(owner.resize(mask.size, Image.Resampling.NEAREST)).astype(bool)
+    weights = np.where(reference, np.asarray(mask), 0)
+    red, green, blue = np.asarray(picture.convert('RGB')).transpose(2, 0, 1)
+    purple = (blue > green) & (red > green)
+    total = weights.sum()
+    if not total or weights[purple].sum() < 0.9 * total:
+        return mask
+    return Image.fromarray(np.where(purple, np.asarray(mask), 0).astype(np.uint8))
+
 def fit_sprite_frames(path, native, frames, reference_art=None):
     if not (path.startswith(('art/unit/human/', 'art/unit/orc/', 'art/unit/monster/')) or path.endswith('mine.grp')):
         return frames
@@ -205,6 +218,7 @@ def main():
                     assert name in portrait_art.frames
                     pic=portrait_art.canvas(name,size,'RGBA')
                     team_mask=portrait_mask.canvas(name+'_team',size,'L')
+                    team_mask=portrait_team_mask(pic,team_mask,im)
                     z=Image.new('L',size);m=Image.merge('RGB',(team_mask,z,z))
                     native=im if a.stock_input else indexed(pic,m,(w,h),common_lut)
                     converted.append(native)

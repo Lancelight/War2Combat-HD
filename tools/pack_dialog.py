@@ -34,6 +34,9 @@ def pack_dialog(data, output):
     (output / "dialog-panels.idx").write_bytes(refs)
     font = build(data, output, dialog=True)
     skin.paste(font.crop((0, 0, 1536, 576)), (0, 1408))
+    hud = Atlas(data / "skins/Modern_HUD_Widgets.json")
+    for slot, frame in enumerate((0, 1, 2, 4)):
+        skin.paste(hud.crop(f"icons_{frame}", "RGBA"), (64 * slot, 1984))
     skin.save(output / "dialog-skin.png")
 
 

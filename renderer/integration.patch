@@ -135,18 +135,27 @@ index a7d7149..ad4d491 100644
          {
              cfg_save();
 diff --git a/src/ddsurface.c b/src/ddsurface.c
-index 8a8ceef..a02ab8f 100644
+index 8a8ceef..0269ad7 100644
 --- a/src/ddsurface.c
 +++ b/src/ddsurface.c
-@@ -4,6 +4,7 @@
+@@ -4,6 +4,8 @@
  #include "dd.h"
  #include "hook.h"
  #include "ddsurface.h"
 +#include "bnet_hd.h"
++#include "unit_draws.h"
  #include "mouse.h"
  #include "scale_pattern.h"
  #include "IDirectDrawSurface.h"
-@@ -1206,11 +1207,14 @@ HRESULT dds_Unlock(IDirectDrawSurfaceImpl* This, LPRECT lpRect)
+@@ -1192,6 +1194,7 @@ HRESULT dds_SetPalette(IDirectDrawSurfaceImpl* This, IDirectDrawPaletteImpl* lpD
+ 
+ HRESULT dds_Unlock(IDirectDrawSurfaceImpl* This, LPRECT lpRect)
+ {
++    if(This->caps & DDSCAPS_PRIMARYSURFACE)sprite_publish_dialog(This->bpp==8?This->surface:NULL,This->l_pitch,This->width,This->height);
+     /* Hack for Warcraft II BNE and Diablo */
+     HWND hwnd = g_ddraw->bnet_active ? FindWindowEx(HWND_DESKTOP, NULL, "SDlgDialog", NULL) : NULL;
+ 
+@@ -1206,11 +1209,14 @@ HRESULT dds_Unlock(IDirectDrawSurfaceImpl* This, LPRECT lpRect)
          GetDIBColorTable(primary_dc, 0xFE, 1, &quad);
          COLORREF color = RGB(quad.rgbRed, quad.rgbGreen, quad.rgbBlue);
          BOOL erase = FALSE;
@@ -162,7 +171,7 @@ index 8a8ceef..a02ab8f 100644
              {
                  if (rc.bottom - rc.top == 479)
                      erase = TRUE;
-@@ -1241,7 +1245,9 @@ HRESULT dds_Unlock(IDirectDrawSurfaceImpl* This, LPRECT lpRect)
+@@ -1241,7 +1247,9 @@ HRESULT dds_Unlock(IDirectDrawSurfaceImpl* This, LPRECT lpRect)
              BOOL x = g_ddraw->ticks_limiter.use_blt_or_flip;
  
              DDBLTFX fx = { .dwFillColor = 0xFE };
@@ -174,7 +183,7 @@ index 8a8ceef..a02ab8f 100644
              g_ddraw->ticks_limiter.use_blt_or_flip = x;
          }
 diff --git a/src/render_ogl.c b/src/render_ogl.c
-index 87c6b1e..ce7e6ad 100644
+index 87c6b1e..d3b93f7 100644
 --- a/src/render_ogl.c
 +++ b/src/render_ogl.c
 @@ -1,4 +1,5 @@
@@ -183,11 +192,12 @@ index 87c6b1e..ce7e6ad 100644
  #include <stdio.h>
  #include "config.h"
  #include "fps_limiter.h"
-@@ -8,10 +9,22 @@
+@@ -8,10 +9,25 @@
  #include "openglshader.h"
  #include "render_gdi.h"
  #include "render_ogl.h"
 +#include "world.h"
++#include "unit_draws.h"
  #include "utils.h"
  #include "debug.h"
  
@@ -196,7 +206,9 @@ index 87c6b1e..ce7e6ad 100644
 +BOOL graphics_menu_update(void);
 +void output_init(void);
 +void output_close(void);
++BOOL output_supports_lobby(void);
 +void output_begin(void);
++BOOL output_paused_background(BOOL capture);
 +void output_end(int,int,int,int);
 +void footman_init(GLuint,int,int);
 +void footman_close(void);
@@ -206,7 +218,7 @@ index 87c6b1e..ce7e6ad 100644
  static HGLRC ogl_create_core_context(HDC hdc);
  static HGLRC ogl_create_context(HDC hdc);
  static void ogl_build_programs();
-@@ -51,7 +64,15 @@ DWORD WINAPI ogl_render_main(void)
+@@ -51,7 +67,15 @@ DWORD WINAPI ogl_render_main(void)
          g_ogl.got_error = g_ogl.got_error || glGetError() != GL_NO_ERROR;
          g_ogl.use_opengl = (g_ogl.main_program || g_ddraw->bpp == 16 || g_ddraw->bpp == 32) && !g_ogl.got_error;
  
@@ -222,7 +234,7 @@ index 87c6b1e..ce7e6ad 100644
  
          ogl_delete_context(g_ogl.context);
      }
-@@ -78,7 +99,17 @@ static HGLRC ogl_create_core_context(HDC hdc)
+@@ -78,7 +102,17 @@ static HGLRC ogl_create_core_context(HDC hdc)
          WGL_CONTEXT_PROFILE_MASK_ARB, WGL_CONTEXT_CORE_PROFILE_BIT_ARB,
          0 };
  
@@ -241,7 +253,7 @@ index 87c6b1e..ce7e6ad 100644
      BOOL made_current = context && xwglMakeCurrent(hdc, context);
  
      if (made_current)
-@@ -407,6 +438,7 @@ static void ogl_init_scale_program()
+@@ -407,6 +441,7 @@ static void ogl_init_scale_program()
  
      glUseProgram(g_ogl.scale_program);
  
@@ -249,23 +261,28 @@ index 87c6b1e..ce7e6ad 100644
      GLint vertex_coord_attr_loc = glGetAttribLocation(g_ogl.scale_program, "VertexCoord");
      g_ogl.scale_tex_coord_attr_loc = glGetAttribLocation(g_ogl.scale_program, "TexCoord");
      g_ogl.frame_count_uni_loc = glGetUniformLocation(g_ogl.scale_program, "FrameCount");
-@@ -559,6 +591,10 @@ static void ogl_render()
+@@ -559,6 +594,10 @@ static void ogl_render()
  {
      BOOL needs_update = FALSE;
      LONG clear_count = 0;
 +    BYTE *frame_snapshot=g_ddraw->bpp==8?malloc((size_t)g_ddraw->width*g_ddraw->height):NULL;
 +    BOOL remastered=TRUE;
-+    BOOL gameplay=FALSE;
++    BOOL gameplay=FALSE, gameplay_background=FALSE, background_saved=FALSE;
 +    GLint style_uniform=glGetUniformLocation(g_ogl.scale_program,"ClassicGraphics");
  
      glViewport(
          g_ddraw->render.viewport.x, g_ddraw->render.viewport.y,
-@@ -578,6 +614,13 @@ static void ogl_render()
+@@ -578,6 +617,18 @@ static void ogl_render()
      while (g_ogl.use_opengl && g_ddraw->render.run &&
          (g_ddraw->render.minfps < 0 || WaitForSingleObject(g_ddraw->render.sem, timeout) != WAIT_FAILED))
      {
++        /* Wake immediately for new game input or drawing. Idle animation uses
++           a timer instead of repeatedly submitting identical frames. */
++        if(gameplay && g_ddraw->render.minfps<0)
++            WaitForSingleObject(g_ddraw->render.sem,16);
 +        /* Leave gameplay uploads pending while presenting the native dialog. */
 +        if (g_ddraw->bnet_active && bnet_hd_active()) {
++            gameplay_background=FALSE;
 +            if (bnet_hd_draw_gl(g_ddraw->render.width, g_ddraw->render.height))
 +                SwapBuffers(g_ddraw->render.hdc);
 +            Sleep(10);
@@ -274,7 +291,7 @@ index 87c6b1e..ce7e6ad 100644
  #if _DEBUG
          dbg_draw_frame_info_start();
  #endif
-@@ -588,6 +631,7 @@ static void ogl_render()
+@@ -588,6 +639,7 @@ static void ogl_render()
          static int tex_index = 0, pal_index = 0;
  
          BOOL scale_changed = FALSE;
@@ -282,42 +299,72 @@ index 87c6b1e..ce7e6ad 100644
  
          if (InterlockedExchange(&g_ddraw->render.clear_screen, FALSE))
              clear_count = 10;
-@@ -639,6 +683,21 @@ static void ogl_render()
+@@ -639,27 +691,43 @@ static void ogl_render()
  
              if (InterlockedExchange(&g_ddraw->render.surface_updated, FALSE) || g_ddraw->render.minfps == -2)
              {
+-                if (++tex_index >= TEXTURE_COUNT)
+-                    tex_index = 0;
+-
+-                glBindTexture(GL_TEXTURE_2D, g_ogl.surface_tex_ids[tex_index]);
+-
+-                if (g_ogl.adjust_alignment)
+-                    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+-
+-                glTexSubImage2D(
+-                    GL_TEXTURE_2D,
+-                    0,
+-                    0,
+-                    0,
+-                    g_ddraw->width,
+-                    g_ddraw->height,
+-                    g_ogl.surface_format,
+-                    g_ogl.surface_type,
+-                    g_ddraw->primary->surface);
+-
+-                if (g_ogl.adjust_alignment)
+-                    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
 +                if(g_ddraw->bpp==8){
 +                    world_snapshot_units();
 +                    gameplay=world_select_gameplay(g_ddraw->primary->palette->data_bgr);
 +                    if(!gameplay)remastered=graphics_menu_update();
 +                }
 +                if(!gameplay){
-+                const void *frame_pixels=g_ddraw->primary->surface;
-+                if(remastered && g_ddraw->bpp==8 && frame_snapshot){
-+                    const BYTE *source=frame_pixels;
-+                    for(int y=0;y<g_ddraw->height;y++)
-+                        memcpy(frame_snapshot+(size_t)y*g_ddraw->width,source+(size_t)y*g_ddraw->primary->l_pitch,g_ddraw->width);
-+                    frame_pixels=frame_snapshot;
-+                    snapshot_pitch=g_ddraw->width;
-+                    memcpy(snapshot_palette,g_ddraw->primary->palette->data_bgr,sizeof(snapshot_palette));
-+                }
-                 if (++tex_index >= TEXTURE_COUNT)
-                     tex_index = 0;
- 
-@@ -656,10 +715,11 @@ static void ogl_render()
-                     g_ddraw->height,
-                     g_ogl.surface_format,
-                     g_ogl.surface_type,
--                    g_ddraw->primary->surface);
-+                    frame_pixels);
- 
-                 if (g_ogl.adjust_alignment)
-                     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
++                    const void *frame_pixels=g_ddraw->primary->surface;
++                    if(remastered && g_ddraw->bpp==8 && frame_snapshot){
++                        const BYTE *source=frame_pixels;
++                        for(int y=0;y<g_ddraw->height;y++)
++                            memcpy(frame_snapshot+(size_t)y*g_ddraw->width,source+(size_t)y*g_ddraw->primary->l_pitch,g_ddraw->width);
++                        frame_pixels=frame_snapshot;
++                        snapshot_pitch=g_ddraw->width;
++                        memcpy(snapshot_palette,g_ddraw->primary->palette->data_bgr,sizeof(snapshot_palette));
++                    }
++                    if (++tex_index >= TEXTURE_COUNT)
++                        tex_index = 0;
++
++                    glBindTexture(GL_TEXTURE_2D, g_ogl.surface_tex_ids[tex_index]);
++
++                    if (g_ogl.adjust_alignment)
++                        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
++
++                    glTexSubImage2D(
++                        GL_TEXTURE_2D,
++                        0,
++                        0,
++                        0,
++                        g_ddraw->width,
++                        g_ddraw->height,
++                        g_ogl.surface_format,
++                        g_ogl.surface_type,
++                        frame_pixels);
++
++                    if (g_ogl.adjust_alignment)
++                        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
 +                }
              }
  
              static int error_check_count = 0;
-@@ -704,6 +764,13 @@ static void ogl_render()
+@@ -704,6 +772,13 @@ static void ogl_render()
          }
  
          LeaveCriticalSection(&g_ddraw->cs);
@@ -331,7 +378,7 @@ index 87c6b1e..ce7e6ad 100644
  
          if (g_ddraw->wine)
          {
-@@ -762,7 +829,16 @@ static void ogl_render()
+@@ -762,7 +837,18 @@ static void ogl_render()
              glActiveTexture(GL_TEXTURE0);
          }
  
@@ -342,6 +389,8 @@ index 87c6b1e..ce7e6ad 100644
 +            output_begin();
 +            glBindVertexArray(g_ogl.scale_vao);
 +            world_draw_gameplay();
++            gameplay_background=output_supports_lobby();
++            background_saved=FALSE;
 +            glBindVertexArray(0);
 +            output_end(g_ddraw->render.viewport.x,g_ddraw->render.viewport.y,g_ddraw->render.viewport.width,g_ddraw->render.viewport.height);
 +        }
@@ -349,7 +398,7 @@ index 87c6b1e..ce7e6ad 100644
          {
              /* draw surface into framebuffer */
              glUseProgram(g_ogl.main_program);
-@@ -777,9 +853,7 @@ static void ogl_render()
+@@ -777,9 +863,7 @@ static void ogl_render()
  
              glBindFramebuffer(GL_FRAMEBUFFER, 0);
  
@@ -360,7 +409,7 @@ index 87c6b1e..ce7e6ad 100644
              if (g_ddraw->child_window_exists)
              {
                  glViewport(0, g_ddraw->render.height - g_ddraw->height, g_ddraw->width, g_ddraw->height);
-@@ -796,6 +870,9 @@ static void ogl_render()
+@@ -796,6 +880,9 @@ static void ogl_render()
              /* apply filter */
  
              glUseProgram(g_ogl.scale_program);
@@ -370,12 +419,16 @@ index 87c6b1e..ce7e6ad 100644
              glActiveTexture(GL_TEXTURE0);
              glBindTexture(GL_TEXTURE_2D, g_ogl.frame_buffer_tex_id);
  
-@@ -803,9 +880,12 @@ static void ogl_render()
+@@ -803,9 +890,16 @@ static void ogl_render()
              if (g_ogl.frame_count_uni_loc != -1)
                  glUniform1i(g_ogl.frame_count_uni_loc, frames++);
  
 +            output_begin();
              glBindVertexArray(g_ogl.scale_vao);
++            if(gameplay_background && remastered && frame_snapshot && sprite_match_modal()){
++                if(!background_saved)background_saved=output_paused_background(TRUE);
++                if(background_saved && world_overlay_dialog())output_paused_background(FALSE);
++            }else gameplay_background=FALSE;
              glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, 0);
 +            world_draw_direct(remastered && frame_snapshot);
              glBindVertexArray(0);
@@ -383,7 +436,7 @@ index 87c6b1e..ce7e6ad 100644
          }
          else if (g_oglu_got_version3 && g_ogl.main_program)
          {
-@@ -823,10 +903,12 @@ static void ogl_render()
+@@ -823,10 +917,12 @@ static void ogl_render()
              glEnd();
          }
  
@@ -400,7 +453,7 @@ index 87c6b1e..ce7e6ad 100644
  
  #if _DEBUG
          dbg_draw_frame_info_end();
-@@ -837,6 +919,7 @@ static void ogl_render()
+@@ -837,6 +933,7 @@ static void ogl_render()
  
      if (g_ddraw->vhack)
          InterlockedExchange(&g_ddraw->upscale_hack_active, FALSE);

@@ -1,35 +1,82 @@
 /* The caller has bound the scene shader and unit quad. The HUD font uses
    one 16 by 16 cell per character and stores face and shadow separately. */
-static void gameplay_draw_text(int x,int y,const char *text){
-    while(*text){
-        int code=(unsigned char)*text++-32;
-        if(code<0 || code>=96)continue;
-        int u=(code%16)*16,v=(code/16)*16;
-        int advance=4;
-        for(int i=0;i<hud_glyph_count;i++){
-            const HudGlyph *glyph=&hud_glyphs[i];
-            if(glyph->u!=u || glyph->v!=v)continue;
-            advance=glyph->advance;
-            glUniform4f(direct_scene.rect,x,y,advance,16);
-            glUniform4f(direct_scene.atlas,u,v,0,0);
-            glDrawElements(GL_TRIANGLES,6,GL_UNSIGNED_SHORT,0);
-            break;
-        }
-        x+=advance;
+static int gameplay_glyph[96];
+static int gameplay_text_width(const char *text){
+    int width=0;
+    for(;*text;text++){
+        unsigned code=(unsigned char)*text;
+        if(code<32 || code>=128)continue;
+        int glyph=gameplay_glyph[code-32];
+        width+=glyph<0?4:hud_glyphs[glyph].advance;
     }
+    return width;
+}
+
+static int gameplay_text_run(int x,int y,const char *text,int right,int color){
+    for(;*text;text++){
+        unsigned code=(unsigned char)*text;
+        if(code<32 || code>=128)continue;
+        int index=gameplay_glyph[code-32];
+        if(index<0){x+=4;continue;}
+        const HudGlyph *glyph=&hud_glyphs[index];
+        if(x+glyph->advance>right)break;
+        glUniform4f(direct_scene.rect,x,y,glyph->advance,16);
+        glUniform4f(direct_scene.atlas,glyph->u,glyph->v,color,0);
+        glDrawElements(GL_TRIANGLES,6,GL_UNSIGNED_SHORT,0);
+        x+=glyph->advance;
+    }
+    return x;
+}
+
+static void gameplay_draw_text(int x,int y,const char *text){
+    gameplay_text_run(x,y,text,scene.w,0);
+}
+
+static void gameplay_bar(int x,int y,int width,int hp,int maximum){
+    if(maximum<=0 || width<=2)return;
+    glUniform1i(direct_scene.pass,9);
+    glUniform4f(direct_scene.rect,x,y,width,5);
+    glUniform4f(direct_scene.atlas,min(1.f,max(0.f,(float)hp/maximum)),0,0,0);
+    glDrawElements(GL_TRIANGLES,6,GL_UNSIGNED_SHORT,0);
+}
+
+static void gameplay_button(int x,int y,int w,int h,int orc,const char *label){
+    glUniform1i(direct_scene.pass,8);
+    glUniform4f(direct_scene.rect,x,y,w,h);
+    glUniform4f(direct_scene.atlas,orc,1,0,0);
+    glDrawElements(GL_TRIANGLES,6,GL_UNSIGNED_SHORT,0);
+    glUniform1i(direct_scene.pass,5);
+    gameplay_draw_text(x+(w-gameplay_text_width(label))/2,y+(h-12)/2,label);
 }
 
 static void gameplay_draw_resources(const GameplayHud *hud){
     char text[32];
     glUniform1i(direct_scene.pass,5);
-    snprintf(text,sizeof(text),"Gold %u",hud->gold);
-    gameplay_draw_text(180,0,text);
-    snprintf(text,sizeof(text),"Lumber %u",hud->lumber);
-    gameplay_draw_text(285,0,text);
-    snprintf(text,sizeof(text),"Oil %u",hud->oil);
-    gameplay_draw_text(395,0,text);
-    snprintf(text,sizeof(text),"Food %u/%u",hud->food,hud->capacity);
-    gameplay_draw_text(480,0,text);
+    gameplay_button(5,2,78,18,hud->orc,"Menu");
+    gameplay_button(88,2,78,18,hud->orc,"Pause");
+    if(hud->multiplayer){
+        gameplay_button(scene.w-184,1,79,14,hud->orc,"Allies");
+        gameplay_button(scene.w-103,1,80,14,hud->orc,"Messages");
+    }
+    const unsigned amounts[]={hud->gold,hud->lumber,hud->oil};
+    for(int i=0;i<4;i++){
+        int x=hud->resource_x[i];
+        if(!x)continue;
+        glUniform1i(direct_scene.pass,10);
+        glUniform4f(direct_scene.rect,x,0,RESOURCE_ICON_SIZE,RESOURCE_ICON_SIZE);
+        glUniform4f(direct_scene.atlas,i*64,1984,63,63);
+        glDrawElements(GL_TRIANGLES,6,GL_UNSIGNED_SHORT,0);
+        glUniform1i(direct_scene.pass,5);
+        if(i==3){
+            snprintf(text,sizeof(text),"%u",hud->food);
+            int end=gameplay_text_run(x+18,2,text,scene.w,hud->food>hud->capacity?2:1);
+            snprintf(text,sizeof(text),"/%u",hud->capacity);
+            gameplay_text_run(end,2,text,scene.w,1);
+        }else{
+            snprintf(text,sizeof(text),"%u",amounts[i]);
+            gameplay_text_run(x+18,2,text,scene.w,1);
+        }
+    }
 }
 
 /* Combat's game mode selects the owner of the display, including paused
@@ -48,10 +95,65 @@ int world_select_gameplay(const int *palette){
     return gameplay.active;
 }
 
+/* Store Combat's resolution specific frame strips in unused parts of the HUD texture. */
+static void gameplay_frame_strip(int orc,const char *part,int dx,int dy,unsigned width,unsigned height){
+    char path[MAX_PATH];
+    char race=orc?'o':'h';
+    unsigned w=0,h=0;Byte *pixels=NULL;
+    snprintf(path,sizeof(path),"Data/Art/%c_%s.bmp_%dx%d.png",race,part,scene.w,scene.h);
+    if(lodepng_decode32_file(&pixels,&w,&h,path) || w!=width || h!=height){
+        free(pixels);pixels=NULL;
+        snprintf(path,sizeof(path),"Data/Art/%c_%s.bmp.png",race,part);
+        if(lodepng_decode32_file(&pixels,&w,&h,path) || !w || !h){free(pixels);return;}
+        Byte *scaled=malloc((size_t)width*height*4);
+        if(!scaled){free(pixels);return;}
+        for(unsigned y=0;y<height;y++)for(unsigned x=0;x<width;x++)
+            memcpy(scaled+4*(y*width+x),pixels+4*((y*h/height)*w+x*w/width),4);
+        free(pixels);pixels=scaled;
+    }
+    glTexSubImage2D(GL_TEXTURE_2D,0,dx,dy,width,height,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
+    free(pixels);
+}
+
 static void gameplay_index_art(int era){
+    memset(gameplay_glyph,-1,sizeof(gameplay_glyph));
+    for(int i=0;i<hud_glyph_count;i++){
+        int code=hud_glyphs[i].v+hud_glyphs[i].u/16;
+        if(code>=0 && code<96)gameplay_glyph[code]=i;
+    }
+    glActiveTexture(GL_TEXTURE0+12);glBindTexture(GL_TEXTURE_2D,scene.textures[6]);
+    for(int orc=0;orc<2;orc++){
+        gameplay_frame_strip(orc,"btm",0,160+16*orc,scene.w-192,16);
+        gameplay_frame_strip(orc,"rgt",scene.w-32+16*orc,0,16,scene.h);
+    }
+    if(scene.strip_ready){
+        glTexSubImage2D(GL_TEXTURE_2D,0,0,128,448,32,GL_RED,GL_UNSIGNED_BYTE,scene.resource_strip);
+    }
     memset(gameplay.portrait,-1,sizeof(gameplay.portrait));
     for(int i=0;i<scene.count;i++){
         Frame *r=&scene.frame[i];
+        if(r->kind==0){
+            int frame,find_origin=0;
+            if(strstr(r->name,"/shadow.grp:")){
+                frame=atoi(strrchr(r->name,':')+1);
+                if(frame>=0 && frame<BODY_FRAMES){
+                    unit_frame[AIR_SHADOW][frame]=i;find_origin=1;
+                }
+            }else if(sscanf(r->name,"art/unit/other/charms.grp:%d",&frame)==1 && frame>=0 && frame<5){
+                unit_frame[SPELL_CHARM][frame]=i;
+            }else{
+                for(unsigned e=0;e<EFFECT_TYPES;e++){
+                    if(!sprite_effect_frame(r->name,e,&frame))continue;
+                    unit_frame[BODY_TYPES+e][frame]=i;find_origin=1;
+                }
+            }
+            if(find_origin){
+                r->crop_x=r->w;r->crop_y=r->h;
+                for(unsigned y=0;y<r->h;y++)for(unsigned x=0;x<r->w;x++)if(r->pixels[y*r->w+x]){
+                    r->crop_x=min(r->crop_x,(int)x);r->crop_y=min(r->crop_y,(int)y);
+                }
+            }
+        }
         if(r->kind!=2)continue;
         const char *sep=strrchr(r->name,':');
         if(!sep)continue;
@@ -78,59 +180,126 @@ static void gameplay_minimap(const MinimapView *map,const TerrainView *view){
     MinimapView *prev=&gameplay.previous_map;
     if(prev->side==map->side && prev->camera_x==map->camera_x && prev->camera_y==map->camera_y &&
        gameplay.previous_cols==view->cols && gameplay.previous_rows==view->rows &&
-       !memcmp(prev->cells,map->cells,bytes))return;
+       !memcmp(prev->cells,map->cells,bytes) && !memcmp(prev->markers,map->markers,sizeof(map->markers)))return;
+    memcpy(prev->markers,map->markers,sizeof(map->markers));
     prev->side=map->side;prev->camera_x=map->camera_x;prev->camera_y=map->camera_y;
     memcpy(prev->cells,map->cells,bytes);
     gameplay.previous_cols=view->cols;gameplay.previous_rows=view->rows;
-    for(unsigned i=0;i<map->side*map->side;i++){
-        unsigned cell=map->cells[i];
+    for(unsigned i=0;i<128*128;i++){
+        unsigned cell=map->cells[(i/128*map->side/128)*map->side+(i%128)*map->side/128];
         int tile=(int)(cell&2047)-16;
         uint32_t rgb=tile>=0 && tile<scene.tile_count?gameplay.tile_colors[tile]:0;
-        gameplay.map_pixels[i]=(cell&0x8000)?(rgb&0xfefefe)>>1:rgb;
+        gameplay.map_pixels[i]=map->markers[i]?0xff000000u|map->markers[i]:(cell&0x8000)?(rgb&0xfefefe)>>1:rgb;
     }
-    for(unsigned dy=0;dy<view->rows;dy++)for(unsigned dx=0;dx<view->cols;dx++){
-        if(dx && dy && dx+1!=view->cols && dy+1!=view->rows)continue;
-        if(map->camera_y+dy>=map->side || map->camera_x+dx>=map->side)continue;
-        gameplay.map_pixels[(map->camera_y+dy)*map->side+map->camera_x+dx]=0xffffff;
+    unsigned left=map->camera_x*128/map->side,top=map->camera_y*128/map->side;
+    unsigned right=min(128,(map->camera_x+view->cols)*128/map->side);
+    unsigned bottom=min(128,(map->camera_y+view->rows)*128/map->side);
+    for(unsigned y=top;y<bottom;y++)for(unsigned x=left;x<right;x++){
+        if(x==left || x+1==right || y==top || y+1==bottom)gameplay.map_pixels[y*128+x]=0xffffff;
     }
     glActiveTexture(GL_TEXTURE0+12);glBindTexture(GL_TEXTURE_2D,scene.textures[6]);
-    glTexSubImage2D(GL_TEXTURE_2D,0,0,0,map->side,map->side,GL_RGBA,GL_UNSIGNED_BYTE,gameplay.map_pixels);
+    glTexSubImage2D(GL_TEXTURE_2D,0,0,0,128,128,GL_RGBA,GL_UNSIGNED_BYTE,gameplay.map_pixels);
 }
 
-static void gameplay_draw_selection(const GameplayHud *hud){
+static void gameplay_draw_selection_boxes(const GameplayHud *hud){
+    glUniform1i(direct_scene.pass,7);
     for(unsigned i=0;i<hud->selected_count;i++){
         const SelectedUnit *s=&hud->selected[i];
-        if(s->frame>=256 || gameplay.portrait[s->frame]<0)continue;
-        Frame *r=&scene.frame[gameplay.portrait[s->frame]];
-        Placement p=r->placements[0];
-        int slot=page_slot(r->group,p.page);
-        if(slot<0)continue;
-        int x=8+54*(i%3),y=166+48*(i/3);
-        glUniform1i(direct_scene.pass,6);
-        glUniform4f(direct_scene.rect,x,y,r->w,r->h);
-        glUniform4f(direct_scene.atlas,p.x,p.y,slot+1,s->team);
+        if(s->draw_index<0 || s->draw_index>=units.count)continue;
+        const UnitDraw *draw=&units.draws[s->draw_index];
+        if(unit_frame[draw->body][draw->frame]<0)continue;
+        /* Combat centers the inclusive edge span, then steps back one pixel. */
+        glUniform4f(direct_scene.rect,
+                    draw->center_x-(s->box_width+1)/2,
+                    draw->center_y-(s->box_height+1)/2,
+                    s->box_width,s->box_height);
         glDrawElements(GL_TRIANGLES,6,GL_UNSIGNED_SHORT,0);
-        int left=176+32*(s->tile_x-(int)units.minimap.camera_x);
-        int top=16+32*(s->tile_y-(int)units.minimap.camera_y);
-        glUniform1i(direct_scene.pass,7);
-        glUniform4f(direct_scene.rect,left,top,32*s->width,32*s->height);
-        glDrawElements(GL_TRIANGLES,6,GL_UNSIGNED_SHORT,0);
-        if(hud->selected_count==1){
-            char text[32];
-            snprintf(text,sizeof(text),"%d/%d",s->hp,s->max_hp);
+    }
+}
+
+static void gameplay_draw_portrait(int frame,int team,int hp,int max_hp,int x,int y){
+    if(frame<0 || frame>=256 || gameplay.portrait[frame]<0)return;
+    Frame *r=&scene.frame[gameplay.portrait[frame]];
+    Placement p=r->placements[0];
+    int slot=page_slot(r->group,p.page);
+    if(slot<0)return;
+    glUniform1i(direct_scene.pass,15);
+    glUniform4f(direct_scene.rect,x-2,y-2,r->w+4,r->h+4);
+    glUniform4f(direct_scene.atlas,p.x,p.y,slot+1,team);
+    glDrawElements(GL_TRIANGLES,6,GL_UNSIGNED_SHORT,0);
+    gameplay_bar(x-2,y+r->h+2,r->w+4,hp,max_hp);
+}
+
+static void gameplay_draw_selected_portraits(const GameplayHud *hud){
+    for(unsigned i=0;i<hud->selected_count;i++){
+        const SelectedUnit *s=&hud->selected[i];
+        gameplay_draw_portrait(s->frame,s->team,s->hp,s->max_hp,8+54*(i%3),166+48*(i/3));
+    }
+}
+
+static void gameplay_draw_icon(int frame,int x,int y,int pass,int active){
+    if(frame<0 || frame>=256)return;
+    int id=gameplay.portrait[frame];
+    if(id<0)return;
+    Frame *r=&scene.frame[id];
+    Placement p=r->placements[0];
+    int slot=page_slot(r->group,p.page);
+    if(slot<0)return;
+    int rim=pass==17?2:0;
+    glUniform1i(direct_scene.pass,pass);
+    glUniform4f(direct_scene.rect,x-rim,y-rim,r->w+2*rim,r->h+2*rim);
+    glUniform4f(direct_scene.atlas,p.x,p.y,slot+1,units.hud.command_team+16*active);
+    glDrawElements(GL_TRIANGLES,6,GL_UNSIGNED_SHORT,0);
+}
+
+static void gameplay_draw_status(void){
+    static GameDialog status;
+    sprite_snapshot_status(&status);
+    glUniform1i(direct_scene.pass,5);
+    for(int i=0;i<status.count;i++){
+        const DialogControl *c=&status.controls[i];
+        if(c->progress>=0){
+            glUniform1i(direct_scene.pass,13);
+            glUniform4f(direct_scene.rect,c->x-3,c->y+157,c->w+6,c->h+6);
+            glUniform4f(direct_scene.atlas,c->progress/256.f,0,0,0);
+            glDrawElements(GL_TRIANGLES,6,GL_UNSIGNED_SHORT,0);
             glUniform1i(direct_scene.pass,5);
-            gameplay_draw_text(x,y+r->h+2,text);
-            gameplay_draw_text(60,y+8,s->name);
+            gameplay_text_run(c->x+(c->w-gameplay_text_width(c->text))/2,c->y+160,c->text,c->x+c->w,1);
+            continue;
+        }
+        if(c->passenger.frame>=0){
+            gameplay_draw_portrait(c->passenger.frame,c->passenger.team,c->passenger.hp,
+                                   c->passenger.max_hp,c->x+4,c->y+164);
+            glUniform1i(direct_scene.pass,5);
+            continue;
+        }
+        if(c->activity_icon>=0){
+            gameplay_draw_icon(c->activity_icon,c->x+4,c->y+164,6,0);
+            glUniform1i(direct_scene.pass,5);
+            continue;
+        }
+        if(c->type>=9 && c->type<=11 && c->text[0]){
+            int width=gameplay_text_width(c->text);
+            int offset=c->type==10?(c->w-width)/2:c->type==11?c->w-width:0;
+            if(c->mana_bar && units.hud.selected_count==1){
+                glUniform1i(direct_scene.pass,11);
+                glUniform4f(direct_scene.rect,c->x-1,c->y+160,c->w+1,c->h);
+                glUniform4f(direct_scene.atlas,units.hud.selected[0].mana/255.f,0,0,0);
+                glDrawElements(GL_TRIANGLES,6,GL_UNSIGNED_SHORT,0);
+                glUniform1i(direct_scene.pass,5);
+                gameplay_text_run(c->x+(c->w-width)/2,c->y+160,c->text,scene.w,1);
+            }else gameplay_draw_text(c->x+max(0,offset),c->y+160,c->text);
         }
     }
+
 }
 
 /* This pass consumes camera and sprite commands only. The two small texture
    rectangles hold atlas coordinates and the packed native visibility masks. */
 void world_draw_gameplay(void){
     const TerrainView *view=&units.terrain;
-    if(!units.valid || !view->cols || view->cols!=(unsigned)(scene.w-192)/32 ||
-       !view->rows || view->rows!=(unsigned)(scene.h-32)/32 || view->era>=4){
+    if(!units.valid || !view->cols || view->cols>(unsigned)(scene.w-192)/32 ||
+       !view->rows || view->rows>(unsigned)(scene.h-32)/32 || view->era>=4){
         glClear(GL_COLOR_BUFFER_BIT);
         return;
     }
@@ -142,9 +311,11 @@ void world_draw_gameplay(void){
         scene.era=era;index_records();gameplay.catalog_ready=0;
     }else if(commands_indexed!=units.valid)index_records();
     if(!gameplay.catalog_ready){
-        gameplay_index_art(era);gameplay.catalog_ready=1;gameplay.previous_map.side=0;
+        gameplay_index_art(era);gameplay.catalog_ready=1;gameplay.previous_map.side=0;gameplay.terrain_rows=0;
     }
     scene.generation++;
+    int layout_changed=gameplay.terrain_cols!=view->cols || gameplay.terrain_rows!=view->rows;
+    int tiles_changed=layout_changed;
     for(unsigned i=0;i<view->rows*view->cols;i++){
         unsigned fog=view->visibility_valid?view->dim[i]:16;
         unsigned dark=view->visibility_valid?view->dark[i]:16;
@@ -158,17 +329,25 @@ void world_draw_gameplay(void){
             /* Tile origins are multiples of 32 in a 256 pixel atlas page. */
             if(slot>=0)value=(p.x/32)|((p.y/32)<<3)|((slot+1)<<8)|(coverage<<16);
         }
-        gameplay.tile[i]=value;
+        if(gameplay.tile[i]!=value){gameplay.tile[i]=value;tiles_changed=1;}
     }
     glActiveTexture(GL_TEXTURE0+6);glBindTexture(GL_TEXTURE_2D,scene.textures[0]);
-    glTexSubImage2D(GL_TEXTURE_2D,0,0,0,view->cols,view->rows,GL_RGBA,GL_UNSIGNED_BYTE,gameplay.tile);
-    glTexSubImage2D(GL_TEXTURE_2D,0,0,view->rows,32,16,GL_RGBA,GL_UNSIGNED_BYTE,view->edges);
+    if(tiles_changed)
+        glTexSubImage2D(GL_TEXTURE_2D,0,0,0,view->cols,view->rows,GL_RGBA,GL_UNSIGNED_BYTE,gameplay.tile);
+    if(layout_changed || memcmp(gameplay.terrain_edges,view->edges,sizeof(view->edges))){
+        glTexSubImage2D(GL_TEXTURE_2D,0,0,view->rows,32,16,GL_RGBA,GL_UNSIGNED_BYTE,view->edges);
+        memcpy(gameplay.terrain_edges,view->edges,sizeof(view->edges));
+    }
+    gameplay.terrain_cols=view->cols;gameplay.terrain_rows=view->rows;
+    GLfloat visible_tiles[]={(float)view->cols,(float)view->rows};
+    glUniform2fv(gameplay.view_uniform,1,visible_tiles);
     gameplay_minimap(&units.minimap,view);
     glUniform1i(direct_scene.command,units.hud.orc);
     glUniform1i(direct_scene.pass,3);
     glDrawElements(GL_TRIANGLES,6,GL_UNSIGNED_SHORT,0);
-    glUniform1i(direct_scene.pass,4);
     glEnable(GL_BLEND);gameplay.blend(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+    gameplay_draw_selection_boxes(&units.hud);
+    glUniform1i(direct_scene.pass,4);
     for(int i=0;units.valid && i<units.count;i++){
         const UnitDraw *d=&units.draws[i];
         int id=unit_frame[d->body][d->frame];
@@ -177,25 +356,58 @@ void world_draw_gameplay(void){
         Placement p=r->placements[(GetTickCount()/140)%r->poses];
         int slot=page_slot(r->group,p.page);
         if(slot<0)continue;
+        if(d->target_color){
+            glUniform1i(direct_scene.pass,14);
+            glUniform4f(direct_scene.atlas,d->target_color,0,0,0);
+            glUniform4f(direct_scene.rect,d->center_x-(d->target_width+1)/2,
+                        d->center_y-(d->target_height+1)/2,d->target_width,d->target_height);
+            glDrawElements(GL_TRIANGLES,6,GL_UNSIGNED_SHORT,0);
+            glUniform1i(direct_scene.pass,4);
+        }
         int x=d->x-(d->flipped?(int)r->w-r->crop_x:r->crop_x);
-        glUniform4f(direct_scene.rect,x,d->y-r->crop_y,r->w,r->h);
-        glUniform4f(direct_scene.atlas,p.x,p.y,slot+1,d->team+(d->flipped?8:0));
+        int y=d->y-r->crop_y;
+        glUniform4f(direct_scene.rect,x,y,r->w,r->h);
+        glUniform4f(direct_scene.atlas,p.x,p.y,slot+1,d->team+(d->flipped?8:0)+(r->surface_ship?64:0));
         glDrawElements(GL_TRIANGLES,6,GL_UNSIGNED_SHORT,0);
     }
-    gameplay_draw_selection(&units.hud);
+    const GameplayHud *hud=&units.hud;
+    if(hud->placement.cols){
+        glUniform1i(direct_scene.pass,12);
+        for(int row=0;row<hud->placement.rows;row++)for(int col=0;col<hud->placement.cols;col++){
+            int index=hud->placement.cells[4*row+col]?10:150;
+            glUniform4f(direct_scene.atlas,index,0,0,0);
+            glUniform4f(direct_scene.rect,hud->placement.x+32*col,hud->placement.y+32*row,32,32);
+            glDrawElements(GL_TRIANGLES,6,GL_UNSIGNED_SHORT,0);
+        }
+    }
+    gameplay_draw_selected_portraits(&units.hud);
     for(unsigned i=0;i<units.hud.command_count;i++){
-        int id=gameplay.portrait[units.hud.commands[i].frame];
-        if(id<0)continue;
-        Frame *r=&scene.frame[id];
-        Placement p=r->placements[0];
-        int slot=page_slot(r->group,p.page);
-        if(slot<0)continue;
-        glUniform1i(direct_scene.pass,6);
-        glUniform4f(direct_scene.rect,units.hud.commands[i].x,units.hud.commands[i].y,r->w,r->h);
-        glUniform4f(direct_scene.atlas,p.x,p.y,slot+1,units.hud.command_team);
+        gameplay_draw_icon(units.hud.commands[i].frame,units.hud.commands[i].x,units.hud.commands[i].y,17,units.hud.commands[i].active);
+        char label[2]={units.hud.commands[i].shortcut,0};
+        if(label[0]){
+            glUniform1i(direct_scene.pass,5);
+            gameplay_text_run(units.hud.commands[i].x+1,units.hud.commands[i].y,label,scene.w,1);
+        }
+    }
+    if(units.hud.dragging){
+        glUniform1i(direct_scene.pass,7);
+        glUniform4f(direct_scene.rect,units.hud.drag_x,units.hud.drag_y,units.hud.drag_w,units.hud.drag_h);
         glDrawElements(GL_TRIANGLES,6,GL_UNSIGNED_SHORT,0);
+    }
+    glUniform1i(direct_scene.pass,5);
+    for(int i=0;i<14;i++)if(units.hud.messages[i][0])
+        gameplay_draw_text(186,units.hud.chat_y+i*units.hud.chat_spacing,units.hud.messages[i]);
+    if(units.hud.input.active){
+        const GameplayHud *hud=&units.hud;
+        int y=scene.h-16+hud->input.y;
+        int x=gameplay_text_run(176,y,hud->input.prompt,scene.w-16,1);
+        x=max(x,176+hud->input.x);
+        int right=min(scene.w-16,176+hud->input.x+hud->input.width);
+        x=gameplay_text_run(x,y,hud->input.text,right,1);
+        gameplay_text_run(x,y,"_",right,0);
     }
     gameplay_draw_resources(&units.hud);
+    gameplay_draw_status();
     gameplay.disable(GL_BLEND);
     glUniform1i(direct_scene.pass,0);
     glActiveTexture(GL_TEXTURE0);

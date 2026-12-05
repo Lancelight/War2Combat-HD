@@ -6,6 +6,8 @@ This graphics mod adds Classic and Remastered modes to the Game Menu in Warcraft
 
 ![Human expedition beside a snowbound forest and coastline in Remastered mode](screenshots/human-expedition.webp)
 
+Version 1.0.8 enables the new battlefield renderer on normal launches. The Remastered HUD shows transport passengers, command shortcuts, portrait frames, and the active order. Previously seen buildings and mines stay marked on the minimap until the player regains sight. Surface ships use animated wakes matched to the map tileset.
+
 ## Install on Windows
 
 1. Close Combat. Download the playable zip from [the latest release](https://github.com/Lancelight/War2Combat-HD/releases/latest), then right click the zip and choose **Extract All**.
@@ -42,7 +44,7 @@ To generate the menu archive using Python 3 and the StormLib `smpq` command, run
 python3 tools/build_art_menu.py /path/to/Combat /path/to/Combat/War2Patch.mpq /path/to/output/War2Patch.mpq
 ```
 
-## Local native battlefield test
+## Alternate native sprite test
 
 Build the DLL using AGENTS.md and test in a separate Combat installation. Copy the DLL beside the executable and install `tools/world-bilinear.glsl` as `FootmanHD/footman-bilinear.glsl`. For native corpse frames, install the matching `WorldHD/native-bodies.bin` and `WorldHD/sprite-modes.grpbin` from the same asset build. Copy `tools/Play Native Battlefield.cmd` beside the executable and double click it to play with timing recorded in `WorldHD/frame-timing.csv`. For a session without timing, start the game from that installation in PowerShell.
 
