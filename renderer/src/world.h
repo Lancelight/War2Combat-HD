@@ -8,6 +8,7 @@ void world_snapshot_units(void);
 int world_has_unit_commands(void);
 void world_close(void);
 void world_update(const unsigned char *screen,int pitch,const int *palette);
+int world_update_multiplayer_dialog(const unsigned char *screen,int pitch);
 int world_overlay_dialog(void);
 void world_draw_direct(int remastered);
 int world_select_gameplay(const int *palette);

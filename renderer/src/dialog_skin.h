@@ -37,24 +37,30 @@ static void init_dialog_skin(GLuint program){
 }
 
 static void map_dialog_buttons(const Byte *src,int pitch,int w,int h){
-    for(int y=1;y+26<h;y++){
+    for(int y=1;y+18<h;y++){
         const Byte *row=src+y*pitch;
         for(int x=1;x<w-1;){
             if(row[x]!=239){x++;continue;}
             int left=x;
             while(x<w && row[x]==239)x++;
             int width=x-left;
-            if(width<32 || width>253 || x>=w || memcmp(row+left,row+25*pitch+left,width))continue;
+            if(width<32 || width>253 || x>=w)continue;
+            /* Messages and Allies use the short version of the beveled button. */
+            int height=18;
+            if(memcmp(row+left,row+17*pitch+left,width)){
+                height=26;
+                if(y+height>=h || memcmp(row+left,row+25*pitch+left,width))continue;
+            }
             /* The opposite bevels trade the light and dark shades on mouse down. */
-            int top=row[pitch+left+2],bottom=row[24*pitch+left+2];
-            if(row[12*pitch+left]!=239 || row[12*pitch+x-1]!=239)continue;
+            int top=row[pitch+left+2],bottom=row[(height-2)*pitch+left+2];
+            if(row[(height/2)*pitch+left]!=239 || row[(height/2)*pitch+x-1]!=239)continue;
             int state=top<bottom?4:(row[-pitch+left]==251?3:2);
             int orc=scene.dialog_id&1;
-            for(int j=-1;j<=26;j++)for(int k=-1;k<=width;k++){
+            for(int j=-1;j<=height;j++)for(int k=-1;k<=width;k++){
                 int value=row[j*pitch+left+k];
                 int glyph=dialog_skin.map[1][y+j][left+k]!=0;
-                if(j>=3 && j<=22 && k>=3 && k<width-3 && !glyph && !((orc && ((value&~7)==160 || value==211)) || (!orc && (value&~7)==176)))continue;
-                dialog_skin.map[0][y+j][left+k]=(k+1)|((j+1)<<8)|((width+2)<<16)|((uint32_t)state<<24);
+                if(j>=3 && j<=height-4 && k>=3 && k<width-3 && !glyph && !((orc && ((value&~7)==160 || value==211)) || (!orc && (value&~7)==176)))continue;
+                dialog_skin.map[0][y+j][left+k]=(k+1)|(((j+1)*27/(height+1))<<8)|((width+2)<<16)|((uint32_t)state<<24);
             }
         }
     }

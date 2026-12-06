@@ -1052,6 +1052,16 @@ static void find_dialog(const Byte *screen,int pitch){
         scene.dialog_id=id;scene.dialog_x=(scene.w+160-w)/2;
     }
 }
+/* Keep the HD terrain and sprite textures live while Combat owns the dialog. */
+int world_update_multiplayer_dialog(const Byte *screen,int pitch){
+    if(!gameplay.enabled || !scene.ready || !units.valid || !units.hud.multiplayer ||
+       !units.terrain.cols || !units.terrain.rows || !sprite_match_modal())return 0;
+    find_dialog(screen,pitch);
+    if(!scene.dialog_w)return 0;
+    direct_scene.active=0;
+    update_dialog_skin(screen,pitch);
+    return 1;
+}
 /* Combat can present an identical battlefield several times between simulation
    ticks. A changed command, tile, HUD pixel or animated pose invalidates reuse. */
 static int reuse_direct_scene(const Byte *screen,int pitch,int era,DWORD tick){

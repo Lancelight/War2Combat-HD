@@ -6,6 +6,8 @@ This graphics mod adds Classic and Remastered modes to the Game Menu in Warcraft
 
 ![Human expedition beside a snowbound forest and coastline in Remastered mode](screenshots/human-expedition.webp)
 
+Version 1.0.12 keeps the HD battlefield moving behind the multiplayer Messages, Allies, and game menus. Short dialog buttons draw their labels over the button face, and Black players have black color squares in Allies and Messages.
+
 Version 1.0.11 updates the Remastered food counter in multiplayer observer mode. The top bar reads food used and food grown from the same display as Classic when you highlight a player. Multiplayer chat also shows Classic’s recipient prompt, including the player’s name for a private message and `To All:` for a message to everyone.
 
 Version 1.0.10 restores Combat’s hover text to the bottom message area in Remastered mode. Hover over an action to see its name with the shortcut letter highlighted. Upgrade commands also show their resource costs. Hover over a passenger portrait in a loaded transport to see the unit’s name. Action icons show only their artwork.

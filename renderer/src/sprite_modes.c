@@ -265,9 +265,13 @@ int sprite_match_modal(void){
     return combat_base && word_at(combat_base+0xae430)==3 && InterlockedCompareExchange(&menu_visible,0,0);
 }
 
-int sprite_gameplay_active(void){
+static int capture_hd_match(void){
     return InterlockedCompareExchange(&units_ready,0,0) && word_at(combat_base+0xae430)==3 &&
-           InterlockedCompareExchange(&use_remastered,0,0) && !InterlockedCompareExchange(&menu_visible,0,0);
+           InterlockedCompareExchange(&use_remastered,0,0);
+}
+
+int sprite_gameplay_active(void){
+    return capture_hd_match() && !InterlockedCompareExchange(&menu_visible,0,0);
 }
 
 /* Combat can use palette entries 12 through 15 for yellow in multiplayer. */
@@ -477,7 +481,7 @@ void sprite_publish_dialog(const unsigned char *screen,int pitch,int width,int h
 
 void sprite_snapshot_status(GameDialog *status){
     status->count=status->w=0;
-    if(!capture_gameplay || !sprite_gameplay_active())return;
+    if(!capture_gameplay || !capture_hd_match())return;
     EnterCriticalSection(&batch_lock);
     copy_widgets(status,&published_status);
     LeaveCriticalSection(&batch_lock);
@@ -685,7 +689,7 @@ int sprite_effect_frame(const char *record,unsigned effect,int *frame){
 }
 
 static int __cdecl draw_effect(int a,void *sprite,const BYTE *grp,int frame){
-    if(!capture_gameplay || (!in_unit_pass && !in_building_pass) || !sprite_gameplay_active())
+    if(!capture_gameplay || (!in_unit_pass && !in_building_pass) || !capture_hd_match())
         return combat_draw(a,sprite,grp,frame);
     unsigned effect=((const BYTE *)sprite)[52];
     if(effect>=EFFECT_TYPES)return combat_draw(a,sprite,grp,frame);
@@ -697,7 +701,7 @@ static int __cdecl draw_effect(int a,void *sprite,const BYTE *grp,int frame){
 
 /* Combat submits the shadow separately, with its own GRP, elevation and clipping. */
 static int __cdecl draw_air_shadow(int a,void *unit,const BYTE *grp,int frame){
-    if(!capture_gameplay || !in_unit_pass || !writing.valid || !sprite_gameplay_active())
+    if(!capture_gameplay || !in_unit_pass || !writing.valid || !capture_hd_match())
         return combat_draw(a,unit,grp,frame);
     SpritePair shadow={.remastered=grp,.body_id=AIR_SHADOW+1,.neutral=1};
     int visible=combat_draw(a,unit,grp,frame);
@@ -711,7 +715,7 @@ static int __cdecl draw_air_shadow(int a,void *unit,const BYTE *grp,int frame){
 
 /* Use Combat's charm anchor, slot offset, and complete icon visibility rule. */
 static void record_charms(UnitBatch *batch,const BYTE *unit){
-    if(!capture_gameplay || (unit[30]&15) || !sprite_gameplay_active())return;
+    if(!capture_gameplay || (unit[30]&15) || !capture_hd_match())return;
     int speed=(short)word_at(unit+74);
     int active[]={word_at(unit+72),speed>0,speed<0,word_at(unit+68),word_at(unit+70)};
     if(!(active[0] || speed || active[3] || active[4]))return;
@@ -908,6 +912,33 @@ void sprite_modes_refresh(void){
     ((void (__cdecl *)(int,int))(game+0x11b00))(x,y);
 }
 
+/* Allies and Messages register this same paint callback for each player row. */
+static void __cdecl draw_player_swatch(const BYTE *widget){
+    unsigned player=word_at(widget+0x24);
+    if(!InterlockedCompareExchange(&use_remastered,0,0) || player>=16 ||
+       combat_base[0xa48bc+player]!=228){
+        ((void (__cdecl *)(const BYTE *))(combat_base+0x1e880))(widget);
+        return;
+    }
+    int x=(short)word_at(widget+4),y=(short)word_at(widget+6);
+    int w=(short)word_at(widget+8)-x+1,h=(short)word_at(widget+10)-y+1;
+    combat_base[0xd528c]=239; /* Opaque black in Combat's interface palette. */
+    ((void (__cdecl *)(int,int,int,int))(combat_base+0x889c0))(x,y,w,h);
+    ((void (__cdecl *)(const BYTE *,int))(combat_base+0x5d90))(widget,246);
+}
+
+static void install_player_swatch(void){
+    BYTE *registration=combat_base+0x1e7fa;
+    DWORD protection;
+    if(memcmp(registration,"\xc7\x46\x2e",3) ||
+       dword_at(registration+3)!=(DWORD)(uintptr_t)(combat_base+0x1e880) ||
+       !VirtualProtect(registration+3,4,PAGE_EXECUTE_READWRITE,&protection))return;
+    DWORD painter=(DWORD)(uintptr_t)draw_player_swatch;
+    memcpy(registration+3,&painter,4);
+    FlushInstructionCache(GetCurrentProcess(),registration,7);
+    VirtualProtect(registration+3,4,protection,&protection);
+}
+
 void sprite_modes_install(void){
     if(combat_draw)return;
     /* These are the three verified Combat BNE world draw sites for mobile
@@ -952,6 +983,7 @@ void sprite_modes_install(void){
        load_native_bodies() && VirtualProtect(batch_call,5,PAGE_EXECUTE_READWRITE,&protection)){
         InitializeCriticalSection(&batch_lock);
         combat_base=game;
+        install_player_swatch();
         unsigned marker=GetPrivateProfileIntA("MMblack","PaletteIndex",228,".\\plugin\\MMblack.ini");
         if(marker>0 && marker<256)black_minimap_color=marker;
         char option[2]={0};
