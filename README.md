@@ -6,7 +6,7 @@ This graphics mod adds Classic and Remastered modes to the Game Menu in Warcraft
 
 ![Human expedition beside a snowbound forest and coastline in Remastered mode](screenshots/human-expedition.webp)
 
-Version 1.0.9 fixes a multiplayer black screen when Yellow units enter view. Black units wear black, and an enemy playing as Black uses the minimap color configured in MMblack.ini. The renderer also clears the previous match’s terrain and HUD state before displaying the next match.
+Version 1.0.9 fixes a multiplayer black screen when Yellow units enter view. Black units wear black, and allies and opponents playing as Black use the minimap color configured in MMblack.ini (pink by default). Your own markers use the normal green. The renderer also clears the previous match’s terrain and HUD state before displaying the next match.
 
 Version 1.0.8 enables the new battlefield renderer on normal launches. The Remastered HUD shows transport passengers, command shortcuts, portrait frames, and the active order. Previously seen buildings and mines stay marked on the minimap until the player regains sight. Surface ships use animated wakes matched to the map tileset.
 

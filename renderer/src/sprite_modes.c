@@ -188,9 +188,8 @@ static void mark_minimap(MinimapView *map,const BYTE *u,unsigned player,int reme
     int x=(short)word_at(u+24),y=(short)word_at(u+26);
     if(type>104 || owner>=16 || x<0 || y<0 || x>=(int)side || y>=(int)side)return;
     unsigned owner_color=combat_base[0xa48cc+owner];
-    /* Honor MMblack for enemy Black markers when Combat supplies the default index. */
-    if(owner_color==228 && combat_base[0xa48bc+owner]==228 && owner!=player &&
-       !combat_base[0xabd54+16*player+owner])
+    /* Honor MMblack for other Black players when Combat supplies the default index. */
+    if(owner_color==228 && combat_base[0xa48bc+owner]==228 && owner!=player)
         owner_color=black_minimap_color;
     unsigned color=owner_color;
     if(type==93)color=combat_base[0xd6532];
