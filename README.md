@@ -2,11 +2,22 @@
 
 This graphics mod adds Classic and Remastered modes to the Game Menu in Warcraft II Combat. The default profile renders an 832 by 480 game surface at 3840 by 2160 through OpenGL. The release caps rendering at 200 FPS with `maxfps=200` and `vsync=false`.
 
-## Play on Windows
+## Download and play the full game
 
-1. Download the [full English game with the remaster mod](https://github.com/Lancelight/War2Combat-HD/releases/latest/download/War2Combat-Remaster-Full-English.zip).
-2. Right click the zip, choose **Extract All**, and extract it to a new folder.
-3. Open the extracted folder and double click **Warcraft II BNE.exe** to play. The remaster mod is already installed. During a match, open **Menu** to switch between **Classic** and **Remastered**.
+1. Download the [full English game with the remaster mod](https://github.com/Lancelight/War2Combat-HD/releases/download/v1.0.13/War2Combat-Remaster-Full-English.zip).
+2. Right click the ZIP, choose **Extract All**, and select a new writable folder on any drive, such as `D:\Games\War2 Remaster`.
+3. Open the extracted folder and double click **Warcraft II BNE.exe**. The game and the remaster mod are ready to play.
+
+## Add the remaster mod to an existing game
+
+Use this option if you already have **War2Combat 5.0 English** with its supported widescreen executable. If you have Combat 4.6 or the installer reports an unsupported executable, use the full game download above in a separate folder to keep your existing game.
+
+1. Close the game and download the [remaster mod installer ZIP](https://github.com/Lancelight/War2Combat-HD/releases/download/v1.0.13/War2Combat-Remaster-Mod.zip).
+2. Right click the ZIP, choose **Extract All**, and open the extracted installer folder. It contains **install_remaster.bat** and a **Game** folder. Leave them together.
+3. Double click **install_remaster.bat**. When it asks for your Combat folder, enter the folder where your existing **Warcraft II BNE.exe** lives. Press Enter to accept the default if you installed it in `C:\War2Combat`.
+4. When the installer says **Ready**, open your game folder and double click **Warcraft II BNE.exe**. Keep the extracted installer if you want to uninstall the mod later.
+
+Both downloads start in Remastered mode on a fresh installation. During a match, open **Menu** to switch between **Classic** and **Remastered**.
 
 ![Remastered orc settlement on a winter map, with peons between the fortress and pig farms](screenshots/orc-base.webp)
 
