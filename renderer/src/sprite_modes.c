@@ -349,9 +349,12 @@ static void snapshot_input(GameplayHud *hud){
         if(!(dword_at(w+24)&8))continue;
         const char *text=*(const char *const *)(w+20);
         if(!text)continue;
-        if(word_at(w+32)==7){
+        unsigned id=word_at(w+32);
+        /* Combat shows one prompt from controls 7 through 12. For a private
+           message, control 12 already contains the formatted player name. */
+        if(id>=7 && id<=12 && word_at(w+34)==11){
             snprintf(hud->input.prompt,sizeof(hud->input.prompt),"%s",text);
-        }else if(word_at(w+32)==6 && word_at(w+34)==8){
+        }else if(id==6 && word_at(w+34)==8){
             hud->input.active=1;
             hud->input.x=(short)word_at(w+4)+w[56];
             hud->input.y=(short)word_at(w+6)+w[57];
