@@ -305,8 +305,15 @@ static void snapshot_resource_bar(GameplayHud *hud){
     if(!panel)return;
     for(const BYTE *w=*(const BYTE *const *)(panel+70);w;w=*(const BYTE *const *)w){
         unsigned id=word_at(w+32);
-        if(id>=1 && id<=4 && (dword_at(w+24)&8))
-            hud->resource_x[id-1]=176+(short)word_at(w+4);
+        if(id<1 || id>4 || !(dword_at(w+24)&8))continue;
+        hud->resource_x[id-1]=176+(short)word_at(w+4);
+        if(id==4){
+            /* Use the same used/capacity pair as the classic resource bar.
+               In observer games Combat can display another player's supply. */
+            DWORD supply=dword_at(w+38);
+            hud->food=(supply>>16)&0x7fff;
+            hud->capacity=supply&0xffff;
+        }
     }
 }
 
@@ -557,8 +564,6 @@ static void publish_units(void){
             hud->gold=dword_at(combat_base+0xbe124);
             hud->lumber=dword_at(combat_base+0xbe110);
             hud->oil=dword_at(combat_base+0xbe160);
-            hud->food=(unsigned short)(word_at(combat_base+0xada7c+2*player)-word_at(combat_base+0xadefc+2*player));
-            hud->capacity=min(200,word_at(combat_base+0xadc1c+2*player));
             hud->orc=combat_base[0xabb2c]!=0;
             hud->multiplayer=combat_base[0xb497e]!=0;
             hud->dragging=combat_base[0xc0aca] && word_at(combat_base+0xd5138);
