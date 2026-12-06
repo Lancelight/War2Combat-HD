@@ -467,9 +467,9 @@ void sprite_publish_dialog(const unsigned char *screen,int pitch,int width,int h
     int modal=(readable_widget(menu,28) && (dword_at(menu+24)&8)) ||
         native_panel_id(screen,pitch,width,height,&w,&h,NULL)>=0;
     InterlockedExchange(&menu_visible,modal);
-    if(!sprite_gameplay_active())return;
-    /* Combat's viewport painter maintains the indexed background that modal
-       dialogs and screenshots reuse. Capture draws from inside that painter. */
+    /* Multiplayer menus overlay a live HD match. Publish fresh sidebar and
+       status controls on each surface unlock, just as during normal play. */
+    if(!capture_hd_match() || (modal && !combat_base[0xb497e]))return;
     CommandStatus tip={0};
     snapshot_command_status(&tip);
     snapshot_widgets(&writing_status,*(const BYTE **)(combat_base+0xbdc80));

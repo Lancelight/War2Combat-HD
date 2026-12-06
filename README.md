@@ -2,32 +2,27 @@
 
 This graphics mod adds Classic and Remastered modes to the Game Menu in Warcraft II Combat. The default profile renders an 832 by 480 game surface at 3840 by 2160 through OpenGL. The release caps rendering at 200 FPS with `maxfps=200` and `vsync=false`.
 
+## Play on Windows
+
+1. Download the [full English game with the remaster mod](https://github.com/Lancelight/War2Combat-HD/releases/latest/download/War2Combat-Remaster-Full-English.zip).
+2. Right click the zip, choose **Extract All**, and extract it to a new folder.
+3. Open the extracted folder and double click **Warcraft II BNE.exe** to play. The remaster mod is already installed. During a match, open **Menu** to switch between **Classic** and **Remastered**.
+
 ![Remastered orc settlement on a winter map, with peons between the fortress and pig farms](screenshots/orc-base.webp)
 
 ![Human expedition beside a snowbound forest and coastline in Remastered mode](screenshots/human-expedition.webp)
-
-## Install on Windows
-
-The remaster mod requires War2Combat 5.0. If you already have the supported 5.0 installation, close Combat and skip to step 2.
-
-1. **Get the base game.** Download [War2Combat 5.0 English](https://github.com/Lancelight/War2Combat-HD/releases/download/v1.0.12/War2Combat-5.0-English.zip). Right click the zip, choose **Extract All**, and select a new folder such as `C:\War2Combat5`. It contains the widescreen executable and the English game files. If you have Combat 4.6, keep it in its own folder. You can skip War2Loader.
-2. **Get the remaster mod.** On the [latest release](https://github.com/Lancelight/War2Combat-HD/releases/latest), download the zip whose name starts with `War2Combat-HD-v`. Extract it to a separate folder and double click **install_remaster.bat** there.
-3. **Choose the game folder.** At the installer prompt, enter the folder containing `Warcraft II BNE.exe`, such as `C:\War2Combat5`. Press Enter to use the default only if your game is in `C:\War2Combat`.
-4. When the installer says **Ready**, launch **Warcraft II BNE.exe** from the game folder. During a match, open **Menu** to switch between **Classic** and **Remastered**.
-
-The installer checks the game executable and the extracted files, backs up files it replaces, and enables Combat’s existing cursor plugin if available. It also recognizes an existing installation of this mod. If it detects a custom menu patch, it asks you to use a clean Combat installation.
 
 The 4K profile uses a 3840 by 2160 game window for menus, Battle.net and gameplay. Alt+Enter switches between borderless fullscreen and a framed window. This fixes Battle.net lobby display and cursor problems on 4K screens. The original login and lobby controls stretch to fill the game window while Windows keeps its desktop resolution. The lobby uses the original War2 hand as a native Windows cursor, so the pointer moves independently of the lobby redraw.
 
 ## Uninstall on Windows
 
-Close Combat, open the extracted release folder and double click **uninstall_remaster.bat**. Choose the same Combat folder you used to install. The uninstaller restores backed up originals and removes files the installer added. It keeps your saves, later edits and backups.
+For the full download, your saved games are in the `Save` folder. Copy any saves you want to keep, close Combat, and delete the extracted game folder.
 
-Version 1.0.3 recorded only the files it replaced. For those installations, the uninstaller restores the recorded originals and leaves untracked files in place. For a manual installation, restore the backup you made before copying the mod.
+If you previously added the mod to an existing Combat installation using `install_remaster.bat`, use `uninstall_remaster.bat` from that installer package to restore the backed up files.
 
 ## Build the renderer
 
-The repository and the release zip include the mod source. The integration edits are a patch against cnc-ddraw commit `49b5f808e68b950f7ba14384060c099b5396dc78`. The additional C sources and headers are under `renderer/src`. Run the following from this source directory in a Linux shell with Git, GNU Make and the 32 bit MinGW GCC and binutils toolchain installed.
+The repository includes the mod source. The integration edits are a patch against cnc-ddraw commit `49b5f808e68b950f7ba14384060c099b5396dc78`. The additional C sources and headers are under `renderer/src`. Run the following from this source directory in a Linux shell with Git, GNU Make and the 32 bit MinGW GCC and binutils toolchain installed.
 
 ```sh
 git clone https://github.com/FunkyFr3sh/cnc-ddraw.git cnc
