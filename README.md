@@ -8,10 +8,10 @@ This graphics mod adds Classic and Remastered modes to the Game Menu in Warcraft
 
 ## Install on Windows
 
-The HD mod requires War2Combat 5.0. If you already have the supported 5.0 installation, close Combat and skip to step 2.
+The remaster mod requires War2Combat 5.0. If you already have the supported 5.0 installation, close Combat and skip to step 2.
 
 1. **Get the base game.** Download [War2Combat 5.0 English](https://github.com/Lancelight/War2Combat-HD/releases/download/v1.0.12/War2Combat-5.0-English.zip). Right click the zip, choose **Extract All**, and select a new folder such as `C:\War2Combat5`. It contains the widescreen executable and the English game files. If you have Combat 4.6, keep it in its own folder. You can skip War2Loader.
-2. **Get the HD mod.** On the [latest release](https://github.com/Lancelight/War2Combat-HD/releases/latest), download the zip whose name starts with `War2Combat-HD-v`. Extract it to a separate folder and double click **install_remaster.bat** there.
+2. **Get the remaster mod.** On the [latest release](https://github.com/Lancelight/War2Combat-HD/releases/latest), download the zip whose name starts with `War2Combat-HD-v`. Extract it to a separate folder and double click **install_remaster.bat** there.
 3. **Choose the game folder.** At the installer prompt, enter the folder containing `Warcraft II BNE.exe`, such as `C:\War2Combat5`. Press Enter to use the default only if your game is in `C:\War2Combat`.
 4. When the installer says **Ready**, launch **Warcraft II BNE.exe** from the game folder. During a match, open **Menu** to switch between **Classic** and **Remastered**.
 
