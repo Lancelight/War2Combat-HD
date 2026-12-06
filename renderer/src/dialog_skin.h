@@ -115,7 +115,7 @@ static void update_dialog_skin(const Byte *src,int pitch){
         }
     }
     for(int y=0;y<h;y++)for(int x=0;x<w;x++){
-        if(src[y*pitch+x]==dialog_skin.original[id][y*w+x] || dialog_skin.map[1][y][x])
+        if(src[y*pitch+x]==dialog_skin.original[id][y*panel_sizes[id/2][0]+x] || dialog_skin.map[1][y][x])
             dialog_skin.map[0][y][x]=1u<<24;
     }
     map_dialog_buttons(src,pitch,w,h);

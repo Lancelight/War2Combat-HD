@@ -86,12 +86,8 @@ uniform float WorldTime;
 uniform int WaterTileset;
 uniform sampler2D CombatPalette, WakePattern;
 vec3 ownerColor(float team, float mask) {
-    if(team==5.0){
-        float shade=3.0-clamp(mask*4.0-.5,0.0,3.0);
-        vec2 uv=vec2(228.5+floor(shade),.5)/256.0;
-        return mix(COMPAT_TEXTURE(CombatPalette,uv).rgb,
-                   COMPAT_TEXTURE(CombatPalette,uv+vec2(1.0/256.0,0.0)).rgb,fract(shade));
-    }
+    // Black unit clothing uses charcoal shades independent of the minimap palette.
+    if(team==5.0)return vec3(mix(.045,.18,clamp(mask*4.0/3.0-1.0/6.0,0.0,1.0)));
     float light=.33+.78*mask;
     if(team==1.0)return light*vec3(.17,.43,1.0);
     if(team==2.0)return light*vec3(.17,.84,.68);

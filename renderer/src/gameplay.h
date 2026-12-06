@@ -85,7 +85,8 @@ int world_select_gameplay(const int *palette){
     int was_active=gameplay.active;
     gameplay.active=gameplay.enabled && sprite_gameplay_active();
     if(gameplay.active && palette)detect_era(palette);
-    if(was_active!=gameplay.active){
+    if(was_active!=gameplay.active || gameplay.match_generation!=units.match_generation){
+        gameplay.match_generation=units.match_generation;
         gameplay.catalog_ready=0;
         gameplay.previous_map.side=0;
         direct_scene.previous.valid=0;
@@ -245,7 +246,7 @@ static void gameplay_draw_icon(int frame,int x,int y,int pass,int active){
     Placement p=r->placements[0];
     int slot=page_slot(r->group,p.page);
     if(slot<0)return;
-    int rim=pass==17?2:0;
+    const int rim=2;
     glUniform1i(direct_scene.pass,pass);
     glUniform4f(direct_scene.rect,x-rim,y-rim,r->w+2*rim,r->h+2*rim);
     glUniform4f(direct_scene.atlas,p.x,p.y,slot+1,units.hud.command_team+16*active);
@@ -274,7 +275,7 @@ static void gameplay_draw_status(void){
             continue;
         }
         if(c->activity_icon>=0){
-            gameplay_draw_icon(c->activity_icon,c->x+4,c->y+164,6,0);
+            gameplay_draw_icon(c->activity_icon,c->x+4,c->y+164,15,0);
             glUniform1i(direct_scene.pass,5);
             continue;
         }

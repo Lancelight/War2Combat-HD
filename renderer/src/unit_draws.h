@@ -35,7 +35,7 @@ typedef struct {
     unsigned short cells[MAP_SIDE_LIMIT*MAP_SIDE_LIMIT];
     unsigned char markers[MAP_SIDE_LIMIT*MAP_SIDE_LIMIT];
 } MinimapView;
-typedef struct { int valid, count; MinimapView minimap; GameplayHud hud; UnitDraw draws[UNIT_DRAW_LIMIT]; TerrainView terrain; } UnitBatch;
+typedef struct { unsigned match_generation; int valid, count; MinimapView minimap; GameplayHud hud; UnitDraw draws[UNIT_DRAW_LIMIT]; TerrainView terrain; } UnitBatch;
 enum { GAME_DIALOG_CONTROLS=96 };
 typedef struct { int x,y,w,h,type,flags,mana_bar,progress,activity_icon; struct { int frame,team,hp,max_hp; } passenger; char text[160]; } DialogControl;
 typedef struct { int x,y,w,h,count; DialogControl controls[GAME_DIALOG_CONTROLS]; } GameDialog;

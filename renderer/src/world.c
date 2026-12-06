@@ -66,6 +66,7 @@ static UnitBatch units;
 static int commands_indexed;
 static struct {
     int enabled, active, catalog_ready;
+    unsigned match_generation;
     MinimapView previous_map;
     unsigned previous_cols,previous_rows,terrain_cols,terrain_rows;
     unsigned char terrain_edges[16][128];
@@ -1045,10 +1046,10 @@ static void preserve_shroud(const Byte *screen,int pitch){
 #include "native_panel.h"
 static void find_dialog(const Byte *screen,int pitch){
     int w=0,h=0;
-    int id=native_panel_id(screen,pitch,scene.w,scene.h,&w,&h);
+    int id=native_panel_id(screen,pitch,scene.w,scene.h,&w,&h,&scene.dialog_y);
     scene.dialog_w=w;scene.dialog_h=h;
     if(id>=0){
-        scene.dialog_id=id;scene.dialog_x=(scene.w+160-w)/2;scene.dialog_y=(scene.h-h)/2;
+        scene.dialog_id=id;scene.dialog_x=(scene.w+160-w)/2;
     }
 }
 /* Combat can present an identical battlefield several times between simulation

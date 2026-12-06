@@ -162,6 +162,7 @@ static void snapshot_terrain(TerrainView *view){
 typedef struct { BYTE width,height,color; } KnownBuilding;
 static KnownBuilding known_buildings[MAP_SIDE_LIMIT*MAP_SIDE_LIMIT];
 static volatile LONG reset_known_buildings;
+static unsigned black_minimap_color=228;
 
 static void paint_minimap_marker(MinimapView *map,unsigned x,unsigned y,unsigned w,unsigned h,unsigned color){
     unsigned side=map->side,left=x*128/side,top=y*128/side;
@@ -186,14 +187,19 @@ static void mark_minimap(MinimapView *map,const BYTE *u,unsigned player,int reme
     unsigned type=u[39],owner=u[45],side=map->side;
     int x=(short)word_at(u+24),y=(short)word_at(u+26);
     if(type>104 || owner>=16 || x<0 || y<0 || x>=(int)side || y>=(int)side)return;
-    unsigned color=combat_base[0xa48cc+owner];
+    unsigned owner_color=combat_base[0xa48cc+owner];
+    /* Honor MMblack for enemy Black markers when Combat supplies the default index. */
+    if(owner_color==228 && combat_base[0xa48bc+owner]==228 && owner!=player &&
+       !combat_base[0xabd54+16*player+owner])
+        owner_color=black_minimap_color;
+    unsigned color=owner_color;
     if(type==93)color=combat_base[0xd6532];
     else if(type==57)color=247;
     else if(u[31]&128)color=3;
     else if(owner==player && !combat_base[0xae0a9])color=250;
     unsigned w=word_at(combat_base+0xcee1c+4*type),h=word_at(combat_base+0xcee1e +4*type);
     if(remember && !site_under_fog(map,x,y,w,h) && map->cells[y*side+x]){
-        known_buildings[y*side+x]=(KnownBuilding){w,h,combat_base[0xa48cc+owner]};
+        known_buildings[y*side+x]=(KnownBuilding){w,h,owner_color};
         if(type==93)known_buildings[y*side+x].color=combat_base[0xd6532];
     }
     paint_minimap_marker(map,x,y,w,h,color);
@@ -265,13 +271,20 @@ int sprite_gameplay_active(void){
            InterlockedCompareExchange(&use_remastered,0,0) && !InterlockedCompareExchange(&menu_visible,0,0);
 }
 
+/* Combat can use palette entries 12 through 15 for yellow in multiplayer. */
+static int team_from_ramp(int ramp){
+    if(ramp==12)return 7;
+    int offset=ramp-208;
+    return offset>=0 && offset<=28 && offset%4==0?offset/4:-1;
+}
+
 /* Combat populates the command panel after selection or target mode changes.
    Capture the same visible icon controls used by its command button painter. */
 static void snapshot_command_panel(GameplayHud *hud,unsigned player){
     const BYTE *panel=*(const BYTE **)(combat_base+0xbdc70);
     if(!panel || !(dword_at(panel+0x18)&8))return;
-    int ramp=combat_base[0xa48bc+player]-208;
-    hud->command_team=ramp>=0 && ramp<=28 && ramp%4==0?ramp/4:0;
+    int team=team_from_ramp(combat_base[0xa48bc+player]);
+    hud->command_team=team>=0?team:0;
     const BYTE *button=*(const BYTE **)(panel+0x46);
     for(;button && hud->command_count<9;button=*(const BYTE *const *)button){
         if(!(dword_at(button+0x18)&8) || dword_at(button+0x2e)!=(DWORD)(combat_base+0x45280))continue;
@@ -325,18 +338,48 @@ static void snapshot_input(GameplayHud *hud){
 }
 
 static GameDialog published_status,writing_status;
+/* The primary surface can unlock in match mode before Combat constructs the
+   new viewport or replaces the previous game's panel pointers. */
+static int match_started, viewport_ready;
+
+static int readable_widget(const BYTE *p,size_t bytes){
+    MEMORY_BASIC_INFORMATION info;
+    if(!p || !VirtualQuery(p,&info,sizeof(info)) || info.State!=MEM_COMMIT ||
+       (info.Protect&(PAGE_NOACCESS|PAGE_GUARD)))return 0;
+    return bytes<=info.RegionSize-((uintptr_t)p-(uintptr_t)info.BaseAddress);
+}
+
+static void leave_match(void){
+    if(!match_started)return;
+    match_started=viewport_ready=0;
+    writing.valid=buildings.valid=0;
+    writing.count=buildings.count=0;
+    preview_pair=NULL;
+    InterlockedExchange(&menu_visible,0);
+    InterlockedExchange(&reset_known_buildings,1);
+    EnterCriticalSection(&batch_lock);
+    published.match_generation++;
+    published.valid=published.count=0;
+    published.terrain.cols=published.terrain.rows=0;
+    published.minimap.side=0;
+    memset(&published.hud,0,sizeof(published.hud));
+    published_status.count=published_status.w=0;
+    LeaveCriticalSection(&batch_lock);
+}
+
 static int hud_unit_team(const BYTE *u){
-    int color=u[45]<16?combat_base[0xa48bc+u[45]]-208:-1;
-    return color>=0 && color<=28 && color%4==0?color/4:0;
+    int team=u[45]<16?team_from_ramp(combat_base[0xa48bc+u[45]]):-1;
+    return team>=0?team:0;
 }
 
 static void snapshot_widgets(GameDialog *out,const BYTE *panel){
     out->count=out->w=0;
-    if(panel && word_at(panel+34)==0 && (dword_at(panel+24)&8)){
+    if(readable_widget(panel,70+sizeof(void *)) && word_at(panel+34)==0 && (dword_at(panel+24)&8)){
         out->x=(short)word_at(panel+4);out->y=(short)word_at(panel+6);
         out->w=(short)word_at(panel+8)-out->x+1;out->h=(short)word_at(panel+10)-out->y+1;
         const BYTE *w=*(const BYTE *const *)(panel+70);
-        for(;w && out->count<GAME_DIALOG_CONTROLS;w=*(const BYTE *const *)w){
+        for(unsigned visited=0;w && visited<GAME_DIALOG_CONTROLS;visited++,w=*(const BYTE *const *)w){
+            if(!readable_widget(w,46+sizeof(void *)))break;
             DWORD flags=dword_at(w+24);
             if(!(flags&8))continue;
             DialogControl *c=&out->controls[out->count++];
@@ -352,7 +395,7 @@ static void snapshot_widgets(GameDialog *out,const BYTE *panel){
             if(paint==combat_base+0x45370 && combat_base[0xbdc90]==1){
                 const BYTE *selected=*(const BYTE *const *)(combat_base+0xbdc78);
                 const BYTE *unit=*(const BYTE *const *)(w+38);
-                if(selected && unit && selected!=unit && unit[39]<=104 &&
+                if(selected!=unit && readable_widget(selected,40) && readable_widget(unit,46) && unit[39]<=104 && selected[39]<=104 &&
                    (dword_at(combat_base+0xcf524+4*selected[39])&0x400)){
                     c->passenger.frame=word_at(w+36);
                     c->passenger.team=hud_unit_team(unit);
@@ -383,11 +426,14 @@ static void copy_widgets(GameDialog *dest,const GameDialog *src){
 
 void sprite_publish_dialog(const unsigned char *screen,int pitch,int width,int height){
     if(!capture_gameplay || !InterlockedCompareExchange(&units_ready,0,0))return;
+    if(word_at(combat_base+0xae430)!=3){leave_match();return;}
+    match_started=1;
+    if(!viewport_ready)return;
     const BYTE *menu=*(const BYTE *const *)(combat_base+0xb401c);
     /* Native modal dialogs own their text layout, slider feedback and input. */
     int w,h;
-    int modal=word_at(combat_base+0xae430)==3 &&
-        ((menu && (dword_at(menu+24)&8)) || native_panel_id(screen,pitch,width,height,&w,&h)>=0);
+    int modal=(readable_widget(menu,28) && (dword_at(menu+24)&8)) ||
+        native_panel_id(screen,pitch,width,height,&w,&h,NULL)>=0;
     InterlockedExchange(&menu_visible,modal);
     if(!sprite_gameplay_active())return;
     /* Combat's viewport painter maintains the indexed background that modal
@@ -438,6 +484,7 @@ void sprite_units_snapshot(UnitBatch *dest){
     if(!InterlockedCompareExchange(&units_ready,0,0))return;
     if(word_at(combat_base+0xae430)!=3)InterlockedExchange(&reset_known_buildings,1);
     EnterCriticalSection(&batch_lock);
+    dest->match_generation=published.match_generation;
     copy_view(&dest->terrain,&published.terrain);
     if(capture_gameplay){
         memcpy(dest->minimap.markers,published.minimap.markers,sizeof(dest->minimap.markers));
@@ -552,7 +599,11 @@ static void __cdecl draw_viewport_effect(void){
     in_unit_pass=1;
     ((void (__cdecl *)(void))(combat_base+0x54270))();
     in_unit_pass=0;
-    publish_units();
+    if(word_at(combat_base+0xae430)==3){
+        publish_units();
+        match_started=1;
+        viewport_ready=published.valid && published.terrain.cols && published.terrain.rows;
+    }else leave_match();
 }
 
 static int worker_cargo(BYTE flags){
@@ -567,12 +618,12 @@ static int worker_cargo(BYTE flags){
    A mirrored frame is measured from its right edge. */
 static void record_body(UnitBatch *batch,const SpritePair *pair,const BYTE *unit,unsigned frame){
     if(!batch->valid || frame>=word_at(pair->remastered))return;
-    int color=combat_base[0x94590]-208;
+    int team=team_from_ramp(combat_base[0x94590]);
     /* Polymorph creates a neutral critter with no player color ramp. */
     int critter=pair->body_id<=BODY_TYPES && unit[39]==57;
-    if((pair->neutral || critter) && (color<0 || color>28 || color%4))color=0;
-    if(batch==&buildings && (color<0 || color>28 || color%4))return;
-    if(batch->count>=UNIT_DRAW_LIMIT || color<0 || color>28 || color%4){
+    if((pair->neutral || critter) && team<0)team=0;
+    if(batch==&buildings && team<0)return;
+    if(batch->count>=UNIT_DRAW_LIMIT || team<0){
         batch->valid=0;
         return;
     }
@@ -584,7 +635,7 @@ static void record_body(UnitBatch *batch,const SpritePair *pair,const BYTE *unit
     int center_y=(short)word_at(unit+2)+(short)word_at(combat_base+0xbf156)
           -(int)dword_at(combat_base+0xad5ec)+word_at(combat_base+0x96e76);
     batch->draws[batch->count++]=(UnitDraw){pair->body_id-1,frame,x+(flipped?-dx:dx),
-        center_y-(short)word_at(combat_base+0xbf17e)-word_at(pair->remastered+4)/2+rect[1],flipped,color/4,x,center_y,unit};
+        center_y-(short)word_at(combat_base+0xbf17e)-word_at(pair->remastered+4)/2+rect[1],flipped,team,x,center_y,unit};
 }
 
 int sprite_effect_frame(const char *record,unsigned effect,int *frame){
@@ -871,6 +922,8 @@ void sprite_modes_install(void){
        load_native_bodies() && VirtualProtect(batch_call,5,PAGE_EXECUTE_READWRITE,&protection)){
         InitializeCriticalSection(&batch_lock);
         combat_base=game;
+        unsigned marker=GetPrivateProfileIntA("MMblack","PaletteIndex",228,".\\plugin\\MMblack.ini");
+        if(marker>0 && marker<256)black_minimap_color=marker;
         char option[2]={0};
         capture_terrain=GetEnvironmentVariableA("WAR2_NATIVE_SPRITE_TEST",option,sizeof(option))==1 && option[0]=='1';
         capture_gameplay=nt->OptionalHeader.SizeOfImage>=0x1504f8 && gameplay_renderer_requested(capture_terrain);
