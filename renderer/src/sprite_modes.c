@@ -295,12 +295,6 @@ static void snapshot_command_panel(GameplayHud *hud,unsigned player){
         const BYTE *action=*(const BYTE *const *)(button+0x26);
         hud->commands[i].active=action && (word_at(action+0x10) &
             word_at(combat_base+0x962f0+2*combat_base[0xa4494]));
-        /* The first byte of the command string is Combat's accelerator. */
-        const BYTE *strings=*(const BYTE *const *)(combat_base+0xbdcd4);
-        unsigned id=action?word_at(action+0xe):0;
-        unsigned key=strings && id && id<=word_at(strings)?strings[word_at(strings+2*id)]:0;
-        if(key>='a' && key<='z')key-='a'-'A';
-        hud->commands[i].shortcut=key>=33 && key<=126?(char)key:0;
         hud->commands[i].x=(short)word_at(panel+4)+(short)word_at(button+4)+4;
         /* The command panel has its own surface at the bottom of the sidebar. */
         hud->commands[i].y=336+(short)word_at(button+6)+4;
@@ -313,6 +307,30 @@ static void snapshot_resource_bar(GameplayHud *hud){
         unsigned id=word_at(w+32);
         if(id>=1 && id<=4 && (dword_at(w+24)&8))
             hud->resource_x[id-1]=176+(short)word_at(w+4);
+    }
+}
+
+static CommandStatus published_command_status;
+
+static void snapshot_command_status(CommandStatus *tip){
+    const BYTE *panel=*(const BYTE **)(combat_base+0xbe11c);
+    if(combat_base[0xbe10c] || !panel || !(dword_at(panel+24)&8))return;
+    for(const BYTE *w=*(const BYTE *const *)(panel+70);w;w=*(const BYTE *const *)w){
+        if(!(dword_at(w+24)&8))continue;
+        unsigned id=word_at(w+32);
+        if(id>=1 && id<=3){
+            tip->cost[id-1].amount=word_at(w+38);
+            tip->cost[id-1].x=(short)word_at(w+4);
+            tip->cost[id-1].y=(short)word_at(w+6);
+            tip->cost[id-1].right=(short)word_at(w+8)+1;
+        }
+        if(id==5){
+            tip->title_x=(short)word_at(w+4);
+            tip->title_y=(short)word_at(w+6);
+            tip->title_right=(short)word_at(w+8)+1;
+            const char *title=*(const char *const *)(w+20);
+            if(title)snprintf(tip->title,sizeof(tip->title),"%s",title);
+        }
     }
 }
 
@@ -362,6 +380,7 @@ static void leave_match(void){
     published.terrain.cols=published.terrain.rows=0;
     published.minimap.side=0;
     memset(&published.hud,0,sizeof(published.hud));
+    memset(&published_command_status,0,sizeof(published_command_status));
     published_status.count=published_status.w=0;
     LeaveCriticalSection(&batch_lock);
 }
@@ -437,8 +456,11 @@ void sprite_publish_dialog(const unsigned char *screen,int pitch,int width,int h
     if(!sprite_gameplay_active())return;
     /* Combat's viewport painter maintains the indexed background that modal
        dialogs and screenshots reuse. Capture draws from inside that painter. */
+    CommandStatus tip={0};
+    snapshot_command_status(&tip);
     snapshot_widgets(&writing_status,*(const BYTE **)(combat_base+0xbdc80));
     EnterCriticalSection(&batch_lock);
+    published_command_status=tip;
     copy_widgets(&published_status,&writing_status);
     LeaveCriticalSection(&batch_lock);
 }
@@ -493,6 +515,7 @@ void sprite_units_snapshot(UnitBatch *dest){
         memcpy(dest->minimap.cells,published.minimap.cells,published.minimap.side*published.minimap.side*sizeof(*dest->minimap.cells));
     }
     dest->hud=published.hud;
+    dest->hud.command_status=published_command_status;
     dest->valid=published.valid;
     dest->count=published.count;
     memcpy(dest->draws,published.draws,dest->count*sizeof(UnitDraw));

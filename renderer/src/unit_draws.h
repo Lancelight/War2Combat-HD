@@ -19,7 +19,12 @@ typedef struct {
 } TerrainView;
 typedef struct { int frame, team, hp, mana, max_hp, draw_index, box_width, box_height; char name[64]; } SelectedUnit;
 typedef struct {
-    struct { int frame,x,y,active; char shortcut; } commands[9];
+    char title[160];
+    int title_x,title_y,title_right;
+    struct { unsigned amount; int x,y,right; } cost[3];
+} CommandStatus;
+typedef struct {
+    struct { int frame,x,y,active; } commands[9];
     unsigned command_count,command_team;
     SelectedUnit selected[9];
     unsigned selected_count;
@@ -27,6 +32,7 @@ typedef struct {
     int resource_x[4];
     unsigned gold, lumber, oil, food, capacity;
     int orc,multiplayer,dragging,drag_x,drag_y,drag_w,drag_h,chat_y,chat_spacing;
+    CommandStatus command_status;
     char messages[14][192];
     struct { char prompt[96],text[256]; int active,x,y,width; } input;
 } GameplayHud;

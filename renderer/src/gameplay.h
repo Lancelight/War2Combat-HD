@@ -12,20 +12,28 @@ static int gameplay_text_width(const char *text){
     return width;
 }
 
-static int gameplay_text_run(int x,int y,const char *text,int right,int color){
+static int gameplay_text_run_styled(int x,int y,const char *text,int right,int color,int command_colors){
+    int face=color;
     for(;*text;text++){
         unsigned code=(unsigned char)*text;
+        /* Combat brackets the command accelerator with gold (4) and normal (1). */
+        if(command_colors && code==4)face=0;
+        if(command_colors && code==1)face=color;
         if(code<32 || code>=128)continue;
         int index=gameplay_glyph[code-32];
         if(index<0){x+=4;continue;}
         const HudGlyph *glyph=&hud_glyphs[index];
         if(x+glyph->advance>right)break;
         glUniform4f(direct_scene.rect,x,y,glyph->advance,16);
-        glUniform4f(direct_scene.atlas,glyph->u,glyph->v,color,0);
+        glUniform4f(direct_scene.atlas,glyph->u,glyph->v,face,0);
         glDrawElements(GL_TRIANGLES,6,GL_UNSIGNED_SHORT,0);
         x+=glyph->advance;
     }
     return x;
+}
+
+static int gameplay_text_run(int x,int y,const char *text,int right,int color){
+    return gameplay_text_run_styled(x,y,text,right,color,0);
 }
 
 static void gameplay_draw_text(int x,int y,const char *text){
@@ -49,6 +57,30 @@ static void gameplay_button(int x,int y,int w,int h,int orc,const char *label){
     gameplay_draw_text(x+(w-gameplay_text_width(label))/2,y+(h-12)/2,label);
 }
 
+static void gameplay_resource_icon(int x,int y,int resource){
+    glUniform1i(direct_scene.pass,10);
+    glUniform4f(direct_scene.rect,x,y,RESOURCE_ICON_SIZE,RESOURCE_ICON_SIZE);
+    glUniform4f(direct_scene.atlas,resource*64,1984,63,63);
+    glDrawElements(GL_TRIANGLES,6,GL_UNSIGNED_SHORT,0);
+    glUniform1i(direct_scene.pass,5);
+}
+
+/* Combat positions these controls within the bottom status bar. */
+static void gameplay_command_status(const CommandStatus *status){
+    const int left=176,top=scene.h-16,right=scene.w-16;
+    glUniform1i(direct_scene.pass,5);
+    gameplay_text_run_styled(left+status->title_x,top+status->title_y,status->title,
+                      min(right,left+status->title_right),1,1);
+    for(int i=0;i<3;i++){
+        if(!status->cost[i].amount)continue;
+        int x=left+status->cost[i].x,y=top+status->cost[i].y;
+        char amount[16];
+        snprintf(amount,sizeof(amount),"%u",status->cost[i].amount);
+        gameplay_resource_icon(x,y,i);
+        gameplay_text_run(x+18,y+2,amount,min(right,left+status->cost[i].right),1);
+    }
+}
+
 static void gameplay_draw_resources(const GameplayHud *hud){
     char text[32];
     glUniform1i(direct_scene.pass,5);
@@ -62,11 +94,7 @@ static void gameplay_draw_resources(const GameplayHud *hud){
     for(int i=0;i<4;i++){
         int x=hud->resource_x[i];
         if(!x)continue;
-        glUniform1i(direct_scene.pass,10);
-        glUniform4f(direct_scene.rect,x,0,RESOURCE_ICON_SIZE,RESOURCE_ICON_SIZE);
-        glUniform4f(direct_scene.atlas,i*64,1984,63,63);
-        glDrawElements(GL_TRIANGLES,6,GL_UNSIGNED_SHORT,0);
-        glUniform1i(direct_scene.pass,5);
+        gameplay_resource_icon(x,0,i);
         if(i==3){
             snprintf(text,sizeof(text),"%u",hud->food);
             int end=gameplay_text_run(x+18,2,text,scene.w,hud->food>hud->capacity?2:1);
@@ -384,11 +412,6 @@ void world_draw_gameplay(void){
     gameplay_draw_selected_portraits(&units.hud);
     for(unsigned i=0;i<units.hud.command_count;i++){
         gameplay_draw_icon(units.hud.commands[i].frame,units.hud.commands[i].x,units.hud.commands[i].y,17,units.hud.commands[i].active);
-        char label[2]={units.hud.commands[i].shortcut,0};
-        if(label[0]){
-            glUniform1i(direct_scene.pass,5);
-            gameplay_text_run(units.hud.commands[i].x+1,units.hud.commands[i].y,label,scene.w,1);
-        }
     }
     if(units.hud.dragging){
         glUniform1i(direct_scene.pass,7);
@@ -409,6 +432,7 @@ void world_draw_gameplay(void){
     }
     gameplay_draw_resources(&units.hud);
     gameplay_draw_status();
+    gameplay_command_status(&units.hud.command_status);
     gameplay.disable(GL_BLEND);
     glUniform1i(direct_scene.pass,0);
     glActiveTexture(GL_TEXTURE0);
