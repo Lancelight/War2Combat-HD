@@ -70,6 +70,9 @@ static SpritePair *selected_pair(const BYTE *grp){
 static SpritePair *worker_pairs[WORKER_TYPES];
 static volatile LONG units_ready;
 static BYTE *combat_base;
+/* The GOG executable in the 4.6 installer moves the match state globals
+   by 80 bytes. Its code and initialized lookup tables keep their RVAs. */
+static BYTE *combat_state;
 static int first_body_repaint=1;
 BOOL graphics_menu_request_sprite_refresh(void);
 static void (__cdecl *native_units)(void);
@@ -79,8 +82,8 @@ static DWORD building_camera_x,building_camera_y;
 static void __cdecl draw_buildings(void){
     buildings.count=0;
     buildings.valid=InterlockedCompareExchange(&use_remastered,0,0)!=0;
-    building_camera_x=dword_at(combat_base+0xad5e8);
-    building_camera_y=dword_at(combat_base+0xad5ec);
+    building_camera_x=dword_at(combat_state+0xad5e8);
+    building_camera_y=dword_at(combat_state+0xad5ec);
     memset(pass_pairs,0,sizeof(pass_pairs));
     in_building_pass=1;
     ((void (__cdecl *)(void))(combat_base+0x551e0))();
@@ -88,6 +91,7 @@ static void __cdecl draw_buildings(void){
 }
 static CRITICAL_SECTION batch_lock;
 static int capture_terrain,capture_gameplay;
+static const BYTE *widescreen_chat_offset;
 
 static void copy_view(TerrainView *dest,const TerrainView *source){
     dest->era=source->era;
@@ -106,25 +110,25 @@ static void copy_view(TerrainView *dest,const TerrainView *source){
 /* Read the same tile words and camera rectangle used by Combat's terrain
    pass, on the game thread. The low eleven bits select the VX4 megatile. */
 static void snapshot_terrain(TerrainView *view){
-    const WORD *tiles=*(const WORD **)(combat_base+0xad5cc);
-    unsigned side=word_at(combat_base+0xacbdc);
-    unsigned x=word_at(combat_base+0xabefa),y=word_at(combat_base+0xabef8);
+    const WORD *tiles=*(const WORD **)(combat_state+0xad5cc);
+    unsigned side=word_at(combat_state+0xacbdc);
+    unsigned x=word_at(combat_state+0xabefa),y=word_at(combat_state+0xabef8);
     unsigned cols=word_at(combat_base+0x96e7c),rows=word_at(combat_base+0x96e7e);
     view->cols=view->rows=0;
     view->visibility_valid=0;
     if(!tiles || !side || side>MAP_SIDE_LIMIT || x>=side || y>=side ||
        !cols || !rows || cols>side-x || rows>side-y)return;
-    view->era=word_at(combat_base+0xacc10);
+    view->era=word_at(combat_state+0xacc10);
     view->cols=cols;
     view->rows=rows;
     for(unsigned row=0;row<rows;row++)
         memcpy(view->ids+row*cols,tiles+(y+row)*side+x,cols*sizeof(*tiles));
-    const BYTE *dim=*(const BYTE **)(combat_base+0xad5b8);
-    const BYTE *dark=*(const BYTE **)(combat_base+0xad5e0);
-    const BYTE *vx=*(const BYTE **)(combat_base+0xad608);
-    const BYTE *vr=*(const BYTE **)(combat_base+0xad5c4);
+    const BYTE *dim=*(const BYTE **)(combat_state+0xad5b8);
+    const BYTE *dark=*(const BYTE **)(combat_state+0xad5e0);
+    const BYTE *vx=*(const BYTE **)(combat_state+0xad608);
+    const BYTE *vr=*(const BYTE **)(combat_state+0xad5c4);
     if(!dim || !dark || !vx || !vr)return;
-    if(dword_at(combat_base+0xad98c)&1){
+    if(dword_at(combat_state+0xad98c)&1){
         memset(view->dim,0,cols*rows);
         memset(view->dark,0,cols*rows);
     }else for(unsigned row=0;row<rows;row++){
@@ -192,24 +196,24 @@ static void mark_minimap(MinimapView *map,const BYTE *u,unsigned player,int reme
     if(owner_color==228 && combat_base[0xa48bc+owner]==228 && owner!=player)
         owner_color=black_minimap_color;
     unsigned color=owner_color;
-    if(type==93)color=combat_base[0xd6532];
+    if(type==93)color=combat_state[0xd6532];
     else if(type==57)color=247;
     else if(u[31]&128)color=3;
-    else if(owner==player && !combat_base[0xae0a9])color=250;
-    unsigned w=word_at(combat_base+0xcee1c+4*type),h=word_at(combat_base+0xcee1e +4*type);
+    else if(owner==player && !combat_state[0xae0a9])color=250;
+    unsigned w=word_at(combat_state+0xcee1c+4*type),h=word_at(combat_state+0xcee1e +4*type);
     if(remember && !site_under_fog(map,x,y,w,h) && map->cells[y*side+x]){
         known_buildings[y*side+x]=(KnownBuilding){w,h,owner_color};
-        if(type==93)known_buildings[y*side+x].color=combat_base[0xd6532];
+        if(type==93)known_buildings[y*side+x].color=combat_state[0xd6532];
     }
     paint_minimap_marker(map,x,y,w,h,color);
 }
 
 static void snapshot_minimap_markers(MinimapView *map,int reveal){
-    unsigned player=combat_base[0xacb18];
+    unsigned player=combat_state[0xacb18];
     memset(map->markers,0,sizeof(map->markers));
     static const WORD *previous_tiles;
     static unsigned previous_player,previous_side;
-    const WORD *tiles=*(const WORD **)(combat_base+0xad5cc);
+    const WORD *tiles=*(const WORD **)(combat_state+0xad5cc);
     if(InterlockedExchange(&reset_known_buildings,0) || tiles!=previous_tiles ||
        map->side!=previous_side || player!=previous_player || reveal){
         memset(known_buildings,0,sizeof(known_buildings));
@@ -225,18 +229,18 @@ static void snapshot_minimap_markers(MinimapView *map,int reveal){
         else site->width=0;
     }
     for(unsigned i=0;i<25;i++){
-        const BYTE *u=combat_base+0xbe278+152*i;
+        const BYTE *u=combat_state+0xbe278+152*i;
         if(word_at(u+4))mark_minimap(map,u,player,0);
     }
     int (__cdecl *hidden)(unsigned,const BYTE *)=(void *)(combat_base+0x54060);
     for(int slot=15;slot>=0;slot--){
-        const BYTE *u=*(const BYTE **)(combat_base+0xbe214+4*slot);
+        const BYTE *u=*(const BYTE **)(combat_state+0xbe214+4*slot);
         for(;u;u=*(const BYTE *const *)(u+104)){
             if((u[30]&15) || u[39]>104)continue;
-            if(combat_base[0xcf524+4*u[39]]&32){
+            if(combat_state[0xcf524+4*u[39]]&32){
                 if(!reveal && u[134]==255)continue;
-            }else if(u[40]&combat_base[0xb497d])continue;
-            if(!hidden(player,u))mark_minimap(map,u,player,!reveal && slot!=(int)player && (combat_base[0xcf524+4*u[39]]&32));
+            }else if(u[40]&combat_state[0xb497d])continue;
+            if(!hidden(player,u))mark_minimap(map,u,player,!reveal && slot!=(int)player && (combat_state[0xcf524+4*u[39]]&32));
         }
     }
 }
@@ -244,13 +248,13 @@ static void snapshot_minimap_markers(MinimapView *map,int reveal){
 static void snapshot_minimap(MinimapView *map,const TerrainView *view){
     map->side=0;
     if(!view->visibility_valid)return;
-    unsigned side=word_at(combat_base+0xacbdc);
-    const WORD *tiles=*(const WORD **)(combat_base+0xad5cc);
-    const BYTE *dim=*(const BYTE **)(combat_base+0xad5b8);
-    const BYTE *dark=*(const BYTE **)(combat_base+0xad5e0);
-    int reveal=dword_at(combat_base+0xad98c)&1;
-    map->camera_x=word_at(combat_base+0xabefa);
-    map->camera_y=word_at(combat_base+0xabef8);
+    unsigned side=word_at(combat_state+0xacbdc);
+    const WORD *tiles=*(const WORD **)(combat_state+0xad5cc);
+    const BYTE *dim=*(const BYTE **)(combat_state+0xad5b8);
+    const BYTE *dark=*(const BYTE **)(combat_state+0xad5e0);
+    int reveal=dword_at(combat_state+0xad98c)&1;
+    map->camera_x=word_at(combat_state+0xabefa);
+    map->camera_y=word_at(combat_state+0xabef8);
     for(unsigned i=0;i<side*side;i++){
         unsigned tile=tiles[i]&0x7ff;
         map->cells[i]=reveal || !dim[i]?tile:dark[i]?0:tile|0x8000;
@@ -261,12 +265,16 @@ static void snapshot_minimap(MinimapView *map,const TerrainView *view){
 
 static volatile LONG menu_visible;
 
+BOOL sprite_in_match(void){
+    return combat_state && word_at(combat_state+0xae430)==3;
+}
+
 int sprite_match_modal(void){
-    return combat_base && word_at(combat_base+0xae430)==3 && InterlockedCompareExchange(&menu_visible,0,0);
+    return combat_base && word_at(combat_state+0xae430)==3 && InterlockedCompareExchange(&menu_visible,0,0);
 }
 
 static int capture_hd_match(void){
-    return InterlockedCompareExchange(&units_ready,0,0) && word_at(combat_base+0xae430)==3 &&
+    return InterlockedCompareExchange(&units_ready,0,0) && word_at(combat_state+0xae430)==3 &&
            InterlockedCompareExchange(&use_remastered,0,0);
 }
 
@@ -284,7 +292,7 @@ static int team_from_ramp(int ramp){
 /* Combat populates the command panel after selection or target mode changes.
    Capture the same visible icon controls used by its command button painter. */
 static void snapshot_command_panel(GameplayHud *hud,unsigned player){
-    const BYTE *panel=*(const BYTE **)(combat_base+0xbdc70);
+    const BYTE *panel=*(const BYTE **)(combat_state+0xbdc70);
     if(!panel || !(dword_at(panel+0x18)&8))return;
     int team=team_from_ramp(combat_base[0xa48bc+player]);
     hud->command_team=team>=0?team:0;
@@ -305,7 +313,7 @@ static void snapshot_command_panel(GameplayHud *hud,unsigned player){
     }
 }
 static void snapshot_resource_bar(GameplayHud *hud){
-    const BYTE *panel=*(const BYTE *const *)(combat_base+0xbe15c);
+    const BYTE *panel=*(const BYTE *const *)(combat_state+0xbe15c);
     if(!panel)return;
     for(const BYTE *w=*(const BYTE *const *)(panel+70);w;w=*(const BYTE *const *)w){
         unsigned id=word_at(w+32);
@@ -324,8 +332,8 @@ static void snapshot_resource_bar(GameplayHud *hud){
 static CommandStatus published_command_status;
 
 static void snapshot_command_status(CommandStatus *tip){
-    const BYTE *panel=*(const BYTE **)(combat_base+0xbe11c);
-    if(combat_base[0xbe10c] || !panel || !(dword_at(panel+24)&8))return;
+    const BYTE *panel=*(const BYTE **)(combat_state+0xbe11c);
+    if(combat_state[0xbe10c] || !panel || !(dword_at(panel+24)&8))return;
     for(const BYTE *w=*(const BYTE *const *)(panel+70);w;w=*(const BYTE *const *)w){
         if(!(dword_at(w+24)&8))continue;
         unsigned id=word_at(w+32);
@@ -347,8 +355,8 @@ static void snapshot_command_status(CommandStatus *tip){
 
 /* The status bar owns both the localized prompt and the scrolling edit control. */
 static void snapshot_input(GameplayHud *hud){
-    const BYTE *panel=*(const BYTE **)(combat_base+0xbe11c);
-    if(!combat_base[0xbe10c] || !panel || !(dword_at(panel+24)&8))return;
+    const BYTE *panel=*(const BYTE **)(combat_state+0xbe11c);
+    if(!combat_state[0xbe10c] || !panel || !(dword_at(panel+24)&8))return;
     for(const BYTE *w=*(const BYTE *const *)(panel+70);w;w=*(const BYTE *const *)w){
         if(!(dword_at(w+24)&8))continue;
         const char *text=*(const char *const *)(w+20);
@@ -424,15 +432,15 @@ static void snapshot_widgets(GameDialog *out,const BYTE *panel){
             c->activity_icon=paint==combat_base+0x45280?word_at(w+36):-1;
             c->passenger.frame=-1;
             /* Use the same visible slot and unit as Combat's passenger unload handler. */
-            if(paint==combat_base+0x45370 && combat_base[0xbdc90]==1){
-                const BYTE *selected=*(const BYTE *const *)(combat_base+0xbdc78);
+            if(paint==combat_base+0x45370 && combat_state[0xbdc90]==1){
+                const BYTE *selected=*(const BYTE *const *)(combat_state+0xbdc78);
                 const BYTE *unit=*(const BYTE *const *)(w+38);
                 if(selected!=unit && readable_widget(selected,40) && readable_widget(unit,46) && unit[39]<=104 && selected[39]<=104 &&
-                   (dword_at(combat_base+0xcf524+4*selected[39])&0x400)){
+                   (dword_at(combat_state+0xcf524+4*selected[39])&0x400)){
                     c->passenger.frame=word_at(w+36);
                     c->passenger.team=hud_unit_team(unit);
                     c->passenger.hp=word_at(unit+34);
-                    c->passenger.max_hp=word_at(combat_base+0xcfd34+2*unit[39]);
+                    c->passenger.max_hp=word_at(combat_state+0xcfd34+2*unit[39]);
                 }
             }
             c->type=word_at(w+34);c->flags=flags;c->text[0]=0;
@@ -458,10 +466,10 @@ static void copy_widgets(GameDialog *dest,const GameDialog *src){
 
 void sprite_publish_dialog(const unsigned char *screen,int pitch,int width,int height){
     if(!capture_gameplay || !InterlockedCompareExchange(&units_ready,0,0))return;
-    if(word_at(combat_base+0xae430)!=3){leave_match();return;}
+    if(word_at(combat_state+0xae430)!=3){leave_match();return;}
     match_started=1;
     if(!viewport_ready)return;
-    const BYTE *menu=*(const BYTE *const *)(combat_base+0xb401c);
+    const BYTE *menu=*(const BYTE *const *)(combat_state+0xb401c);
     /* Native modal dialogs own their text layout, slider feedback and input. */
     int w,h;
     int modal=(readable_widget(menu,28) && (dword_at(menu+24)&8)) ||
@@ -469,10 +477,10 @@ void sprite_publish_dialog(const unsigned char *screen,int pitch,int width,int h
     InterlockedExchange(&menu_visible,modal);
     /* Multiplayer menus overlay a live HD match. Publish fresh sidebar and
        status controls on each surface unlock, just as during normal play. */
-    if(!capture_hd_match() || (modal && !combat_base[0xb497e]))return;
+    if(!capture_hd_match() || (modal && !combat_state[0xb497e]))return;
     CommandStatus tip={0};
     snapshot_command_status(&tip);
-    snapshot_widgets(&writing_status,*(const BYTE **)(combat_base+0xbdc80));
+    snapshot_widgets(&writing_status,*(const BYTE **)(combat_state+0xbdc80));
     EnterCriticalSection(&batch_lock);
     published_command_status=tip;
     copy_widgets(&published_status,&writing_status);
@@ -489,21 +497,21 @@ void sprite_snapshot_status(GameDialog *status){
 
 static void snapshot_selection(GameplayHud *hud){
     for(int i=0;i<9;i++){
-        const BYTE *u=*(const BYTE **)(combat_base+0xbb7fc+4*i);
+        const BYTE *u=*(const BYTE **)(combat_state+0xbb7fc+4*i);
         if(!u || u[39]>104)continue;
         unsigned id=u[39];
         SelectedUnit *s=&hud->selected[hud->selected_count++];
         s->frame=word_at(combat_base+0xa3d58+16*id);
         s->team=hud_unit_team(u);
-        if(*(const void **)(combat_base+0xbdcd4)){
+        if(*(const void **)(combat_state+0xbdcd4)){
             unsigned string_id=word_at(combat_base+0xa3d5c+16*id);
             const char *name=((const char *(__cdecl *)(unsigned))(combat_base+0x4a650))(string_id);
             if(name)snprintf(s->name,sizeof(s->name),"%s",name);
         }
         s->hp=word_at(u+34);s->mana=u[38];
-        s->max_hp=word_at(combat_base+0xcfd34+2*id);
+        s->max_hp=word_at(combat_state+0xcfd34+2*id);
         /* Combat stores the distance between the two inclusive outline edges. */
-        const BYTE *box=combat_base+0xcf36c+4*id;
+        const BYTE *box=combat_state+0xcf36c+4*id;
         s->box_width=word_at(box)+1;
         s->box_height=word_at(box+2)+1;
         s->draw_index=-1;
@@ -517,7 +525,7 @@ void sprite_units_snapshot(UnitBatch *dest){
     dest->valid=dest->count=0;
     dest->terrain.cols=dest->terrain.rows=0;
     if(!InterlockedCompareExchange(&units_ready,0,0))return;
-    if(word_at(combat_base+0xae430)!=3)InterlockedExchange(&reset_known_buildings,1);
+    if(word_at(combat_state+0xae430)!=3)InterlockedExchange(&reset_known_buildings,1);
     EnterCriticalSection(&batch_lock);
     dest->match_generation=published.match_generation;
     copy_view(&dest->terrain,&published.terrain);
@@ -539,18 +547,18 @@ void sprite_units_snapshot(UnitBatch *dest){
 /* The build tool publishes the snapped origin and a four by four tile mask.
    Its GRP is resolved once when the player chooses the building. */
 static void snapshot_placement(GameplayHud *hud){
-    if(!combat_base[0xb5058] || !combat_base[0xd4934])return;
-    int kind=combat_base[0xb5060];
-    const BYTE *size=combat_base+0xcee1c+4*kind;
+    if(!combat_state[0xb5058] || !combat_state[0xd4934])return;
+    int kind=combat_state[0xb5060];
+    const BYTE *size=combat_state+0xcee1c+4*kind;
     int cols=word_at(size),rows=word_at(size+2);
     if(cols<1 || cols>4 || rows<1 || rows>4)return;
-    int x=(short)word_at(combat_base+0xd4936),y=(short)word_at(combat_base+0xd4938);
+    int x=(short)word_at(combat_state+0xd4936),y=(short)word_at(combat_state+0xd4938);
     hud->placement.x=x;hud->placement.y=y;
     hud->placement.cols=cols;hud->placement.rows=rows;
-    memcpy(hud->placement.cells,combat_base+0xb5064,16);
+    memcpy(hud->placement.cells,combat_state+0xb5064,16);
     if(!preview_pair || !preview_pair->body_id || writing.count==UNIT_DRAW_LIMIT)return;
     const BYTE *grp=preview_pair->remastered,*frame=grp+6;
-    const BYTE *center=combat_base+0xae534+4*kind;
+    const BYTE *center=combat_state+0xae534+4*kind;
     x+=(short)word_at(center)-word_at(grp+2)/2+frame[0];
     y+=(short)word_at(center+2)-word_at(grp+4)/2+frame[1];
     writing.draws[writing.count++]=(UnitDraw){.body=preview_pair->body_id-1,.x=x,.y=y,.team=hud->command_team};
@@ -564,22 +572,23 @@ static void publish_units(void){
     if(capture_gameplay && writing.valid){
         snapshot_minimap(&published.minimap,&published.terrain);
         GameplayHud *hud=&published.hud;
-        unsigned player=combat_base[0xacb18];
+        unsigned player=combat_state[0xacb18];
         memset(hud,0,sizeof(*hud));
         if(player<16){
             /* Combat keeps separate running totals for its animated counters. */
-            hud->gold=dword_at(combat_base+0xbe124);
-            hud->lumber=dword_at(combat_base+0xbe110);
-            hud->oil=dword_at(combat_base+0xbe160);
-            hud->orc=combat_base[0xabb2c]!=0;
-            hud->multiplayer=combat_base[0xb497e]!=0;
-            hud->dragging=combat_base[0xc0aca] && word_at(combat_base+0xd5138);
-            hud->drag_x=(short)word_at(combat_base+0xc0aa8);hud->drag_y=(short)word_at(combat_base+0xc0aaa);
-            hud->drag_w=word_at(combat_base+0xc0ab0);hud->drag_h=word_at(combat_base+0xc0ab2);
-            hud->chat_spacing=(int)dword_at(combat_base+0xb3f84);
-            hud->chat_y=194+(int)dword_at(combat_base+0x1504f4);
+            hud->gold=dword_at(combat_state+0xbe124);
+            hud->lumber=dword_at(combat_state+0xbe110);
+            hud->oil=dword_at(combat_state+0xbe160);
+            hud->orc=combat_state[0xabb2c]!=0;
+            hud->multiplayer=combat_state[0xb497e]!=0;
+            hud->dragging=combat_state[0xc0aca] && word_at(combat_state+0xd5138);
+            hud->drag_x=(short)word_at(combat_state+0xc0aa8);hud->drag_y=(short)word_at(combat_state+0xc0aaa);
+            hud->drag_w=word_at(combat_state+0xc0ab0);hud->drag_h=word_at(combat_state+0xc0ab2);
+            hud->chat_spacing=(int)dword_at(combat_state+0xb3f84);
+            hud->chat_y=194;
+            if(widescreen_chat_offset)hud->chat_y+=(int)dword_at(widescreen_chat_offset);
             for(unsigned i=0;i<14;i++){
-                const char *msg=*(const char **)(combat_base+0xb3f88+4*i);
+                const char *msg=*(const char **)(combat_state+0xb3f88+4*i);
                 if(msg)snprintf(hud->messages[i],sizeof(hud->messages[i]),"%.*s",(int)sizeof(hud->messages[i])-1,msg);
             }
             snapshot_resource_bar(hud);
@@ -592,10 +601,10 @@ static void publish_units(void){
                 UnitDraw *draw=&writing.draws[i];
                 const BYTE *u=draw->subject;
                 if(!u || draw->body>=BODY_TYPES || !(u[0x51]&8) || (u[30]&15))continue;
-                unsigned visible=player>=8 && dword_at(combat_base+0xae21c)
+                unsigned visible=player>=8 && dword_at(combat_state+0xae21c)
                     ?u[41]:(u[41]&(1u<<player));
                 if(!visible || u[39]>104)continue;
-                const BYTE *box=combat_base+0xcf36c+4*u[39];
+                const BYTE *box=combat_state+0xcf36c+4*u[39];
                 draw->target_color=u[0x50];
                 draw->target_width=word_at(box)+1;
                 draw->target_height=word_at(box+2)+1;
@@ -617,7 +626,7 @@ static void __cdecl draw_units(void){
     writing.valid=InterlockedCompareExchange(&use_remastered,0,0)!=0;
     memset(pass_pairs,0,sizeof(pass_pairs));
     if(writing.valid && buildings.valid &&
-       building_camera_x==dword_at(combat_base+0xad5e8) && building_camera_y==dword_at(combat_base+0xad5ec)){
+       building_camera_x==dword_at(combat_state+0xad5e8) && building_camera_y==dword_at(combat_state+0xad5ec)){
         memcpy(writing.draws,buildings.draws,buildings.count*sizeof(UnitDraw));
         writing.count=buildings.count;
     }
@@ -633,7 +642,7 @@ static void __cdecl draw_viewport_effect(void){
     in_unit_pass=1;
     ((void (__cdecl *)(void))(combat_base+0x54270))();
     in_unit_pass=0;
-    if(word_at(combat_base+0xae430)==3){
+    if(word_at(combat_state+0xae430)==3){
         publish_units();
         match_started=1;
         viewport_ready=published.valid && published.terrain.cols && published.terrain.rows;
@@ -664,12 +673,12 @@ static void record_body(UnitBatch *batch,const SpritePair *pair,const BYTE *unit
     const BYTE *rect=pair->remastered+6+frame*8;
     int flipped=unit[10]>=5;
     int dx=rect[0]-word_at(pair->remastered+2)/2;
-    int x=(short)word_at(unit)+(short)word_at(combat_base+0xbf154)
-          -(int)dword_at(combat_base+0xad5e8)+word_at(combat_base+0x96e74);
-    int center_y=(short)word_at(unit+2)+(short)word_at(combat_base+0xbf156)
-          -(int)dword_at(combat_base+0xad5ec)+word_at(combat_base+0x96e76);
+    int x=(short)word_at(unit)+(short)word_at(combat_state+0xbf154)
+          -(int)dword_at(combat_state+0xad5e8)+word_at(combat_base+0x96e74);
+    int center_y=(short)word_at(unit+2)+(short)word_at(combat_state+0xbf156)
+          -(int)dword_at(combat_state+0xad5ec)+word_at(combat_base+0x96e76);
     batch->draws[batch->count++]=(UnitDraw){pair->body_id-1,frame,x+(flipped?-dx:dx),
-        center_y-(short)word_at(combat_base+0xbf17e)-word_at(pair->remastered+4)/2+rect[1],flipped,team,x,center_y,unit};
+        center_y-(short)word_at(combat_state+0xbf17e)-word_at(pair->remastered+4)/2+rect[1],flipped,team,x,center_y,unit};
 }
 
 int sprite_effect_frame(const char *record,unsigned effect,int *frame){
@@ -720,11 +729,11 @@ static void record_charms(UnitBatch *batch,const BYTE *unit){
     int active[]={word_at(unit+72),speed>0,speed<0,word_at(unit+68),word_at(unit+70)};
     if(!(active[0] || speed || active[3] || active[4]))return;
     int kind=unit[39],left=word_at(combat_base+0x96e74),top=word_at(combat_base+0x96e76);
-    const BYTE *center=combat_base+0xae534+4*kind,*box=combat_base+0xcf36c+4*kind;
+    const BYTE *center=combat_state+0xae534+4*kind,*box=combat_state+0xcf36c+4*kind;
     int x=(short)word_at(unit)+(short)word_at(center)-(short)word_at(box)/2-1+
-        left-(int)dword_at(combat_base+0xad5e8);
+        left-(int)dword_at(combat_state+0xad5e8);
     int y=(short)word_at(unit+2)+(short)word_at(center+2)-(short)word_at(box+2)/2-1+
-        top-(int)dword_at(combat_base+0xad5ec);
+        top-(int)dword_at(combat_state+0xad5ec);
     if(y<top || y+20>=top+word_at(combat_base+0x96e7a))return;
     for(int frame=0;frame<5;frame++){
         if(!active[frame])continue;
@@ -743,7 +752,7 @@ static int __cdecl draw_sprite(int a,void *unit,const BYTE *grp,int frame){
         if(drawn&255)record_body(&buildings,pair,u,(BYTE)frame);
         return drawn;
     }
-    if(in_unit_pass && pair && pair->body_id && u && combat_base[0xbf17d]==1){
+    if(in_unit_pass && pair && pair->body_id && u && combat_state[0xbf17d]==1){
         if(u[39]==2 && (u[43]==2 || u[43]==105 || u[43]==106))
             pair=worker_pairs[worker_cargo(u[117])];
         int drawn=combat_draw(a,unit,pair->remastered,frame);
@@ -906,9 +915,9 @@ void sprite_modes_select(BOOL remastered){
 void sprite_modes_refresh(void){
     if(!combat_draw)return;
     BYTE *game=(BYTE *)GetModuleHandleA(NULL);
-    if(!*(void **)(game+0xad5cc))return;
-    WORD x=word_at(game+0xabefa),y=word_at(game+0xabef8);
-    *(WORD *)(game+0xad604)=0xffff;
+    if(!*(void **)(combat_state+0xad5cc))return;
+    WORD x=word_at(combat_state+0xabefa),y=word_at(combat_state+0xabef8);
+    *(WORD *)(combat_state+0xad604)=0xffff;
     ((void (__cdecl *)(int,int))(game+0x11b00))(x,y);
 }
 
@@ -922,7 +931,7 @@ static void __cdecl draw_player_swatch(const BYTE *widget){
     }
     int x=(short)word_at(widget+4),y=(short)word_at(widget+6);
     int w=(short)word_at(widget+8)-x+1,h=(short)word_at(widget+10)-y+1;
-    combat_base[0xd528c]=239; /* Opaque black in Combat's interface palette. */
+    combat_state[0xd528c]=239; /* Opaque black in Combat's interface palette. */
     ((void (__cdecl *)(int,int,int,int))(combat_base+0x889c0))(x,y,w,h);
     ((void (__cdecl *)(const BYTE *,int))(combat_base+0x5d90))(widget,246);
 }
@@ -948,7 +957,15 @@ void sprite_modes_install(void){
     BYTE *game=(BYTE *)GetModuleHandleA(NULL);
     IMAGE_DOS_HEADER *dos=(IMAGE_DOS_HEADER *)game;
     IMAGE_NT_HEADERS *nt=(IMAGE_NT_HEADERS *)(game+dos->e_lfanew);
-    if(nt->OptionalHeader.SizeOfImage<0x55600)return;
+    /* The English 4.6 installer ships two BNE variants and a GOG variant.
+       They share the stock viewport layout. Only the 5.0 widescreen image
+       has an additional vertical offset for the chat overlay. */
+    DWORD stamp=nt->FileHeader.TimeDateStamp,size=nt->OptionalHeader.SizeOfImage;
+    if(stamp==0x674e3885 && size==0x157000)
+        widescreen_chat_offset=game+0x1504f4;
+    else if(size!=0xdb000 || (stamp!=0x3b01973f && stamp!=0x3b098e14))
+        return;
+    combat_state=game+(stamp==0x3b098e14 ? 80 : 0);
     static const BYTE camera_signature[]={0x51,0x8b,0x4c,0x24,0x08,0x53,0x56,0x57};
     if(nt->OptionalHeader.SizeOfImage<0xad610 ||
        memcmp(game+0x11b00,camera_signature,sizeof(camera_signature)))return;
@@ -988,7 +1005,7 @@ void sprite_modes_install(void){
         if(marker>0 && marker<256)black_minimap_color=marker;
         char option[2]={0};
         capture_terrain=GetEnvironmentVariableA("WAR2_NATIVE_SPRITE_TEST",option,sizeof(option))==1 && option[0]=='1';
-        capture_gameplay=nt->OptionalHeader.SizeOfImage>=0x1504f8 && gameplay_renderer_requested(capture_terrain);
+        capture_gameplay=gameplay_renderer_requested(capture_terrain);
         if(capture_gameplay){
             BYTE *effect_call=game+0x21f52;
             DWORD prior;

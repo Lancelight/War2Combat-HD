@@ -1,6 +1,7 @@
 #include <windows.h>
 #include "dd.h"
 #include "ddsurface.h"
+#include "update_notice.h"
 
 #define CLASSIC_PREFERENCE ".\\Graphics\\Classic.selected"
 
@@ -62,6 +63,7 @@ void graphics_menu_init(void){
     sprite_modes_select(!classic);
     install_sprites_message=RegisterWindowMessageA("War2CombatTest.InstallSpriteModes");
     refresh_sprites_message=RegisterWindowMessageA("War2CombatTest.RefreshSpriteMode");
+    if(live_switch)update_notice_start(g_ddraw->hwnd);
     if(live_switch && install_sprites_message)
         PostMessageA(g_ddraw->hwnd,install_sprites_message,0,0);
 }

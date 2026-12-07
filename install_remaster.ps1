@@ -1,6 +1,7 @@
 param([string]$GameFolder)
 $ErrorActionPreference = 'Stop'
 
+$menuTemp = $null
 try {
     $payload = Join-Path $PSScriptRoot 'Game'
     $manifest = Join-Path $PSScriptRoot 'game-files.sha256'
@@ -19,9 +20,14 @@ try {
     if (!(Test-Path -LiteralPath $exe -PathType Leaf)) {
         throw "Choose the Combat folder that contains Warcraft II BNE.exe. Checked $target"
     }
-    if ((Get-FileHash -LiteralPath $exe).Hash -ne '9755a489e2c6b90ab1b88e799d5d332a9949b4e4f34c9639abcfe1529af7981c') {
-        throw 'This executable differs from the supported Combat build. Choose a compatible Combat installation.'
+    $version = switch ((Get-FileHash -LiteralPath $exe).Hash) {
+        '9755a489e2c6b90ab1b88e799d5d332a9949b4e4f34c9639abcfe1529af7981c' { '5.0' }
+        'cb852be461cebb03efdfdeeb65f67e6d5a279d97a13b11d09b366cba2e701cd7' { '4.6' }
+        'ea4b621d85df5ce199c8224b42cc1b3ac1790ae9107fea51cbef537205db7436' { throw 'This is the original CD executable. Use the 4.6 installer option with plugins or GOG, or use the full 5.0 download.' }
+        'c3d83429aa0c2200ad3f6ac141da8ae7213a7b196d1f70d4d84a6e607bd504bd' { '4.6' }
+        default { throw 'Unrecognized Warcraft II BNE.exe. Choose a supported English Combat 4.6 or 5.0 installation.' }
     }
+    Write-Host "Detected Combat $version."
     $running = Get-Process -Name 'Warcraft II BNE','War2CombatTest' -ErrorAction SilentlyContinue |
         Where-Object { $_.Path -and [IO.Path]::GetDirectoryName($_.Path) -eq $target }
     if ($running) { throw 'Close Combat and run this installer again.' }
@@ -36,11 +42,22 @@ try {
         $from = Join-Path $payload $name
         $to = Join-Path $target $name
         if ((Get-FileHash -LiteralPath $from).Hash -ne $hash) { throw "Extract the zip again. Integrity check failed for $name" }
+        if ($version -eq '4.6' -and $name -eq 'Warcraft II BNE.ini') { continue }
+        if ($version -eq '4.6' -and $name -eq 'War2Patch.mpq') {
+            $menuTemp = [IO.Path]::GetTempFileName()
+            if ([IO.File]::Exists($to)) { [IO.File]::Copy($to, $menuTemp, $true) }
+            else { [IO.File]::Delete($menuTemp) }
+            $data = Join-Path $target 'War2Dat.mpq'
+            & (Join-Path $PSScriptRoot 'Setup/merge_combat_menus.exe') $menuTemp $data $from
+            if ($LASTEXITCODE -ne 0) { throw 'Could not merge the remaster menus into this Combat patch.' }
+            $from = $menuTemp
+            $hash = (Get-FileHash -LiteralPath $from).Hash
+        }
         $exists = [IO.File]::Exists($to)
         if ($exists) {
             $installed = (Get-FileHash -LiteralPath $to).Hash
             if ($installed -eq $hash) { continue }
-            if ($name -eq 'War2Patch.mpq' -and $installed -notin @('453e98aa3fb3629458845399f4b7daeca6999630335ae740d8fe4d9418cdc94b','f2ddb0948276dbb983d865796416a828061319e54d0a5cb9621b0ed62a5866cd')) {
+            if ($version -eq '5.0' -and $name -eq 'War2Patch.mpq' -and $installed -notin @('453e98aa3fb3629458845399f4b7daeca6999630335ae740d8fe4d9418cdc94b','f2ddb0948276dbb983d865796416a828061319e54d0a5cb9621b0ed62a5866cd')) {
                 throw 'Your installation has a custom War2Patch.mpq. Choose a clean Combat installation to preserve that patch.'
             }
         }
@@ -109,5 +126,6 @@ try {
     Write-Host "Installation stopped. $($_.Exception.Message)" -ForegroundColor Red
     exit 1
 } finally {
+    if ($menuTemp) { [IO.File]::Delete($menuTemp) }
     if ($sessionLock) { $sessionLock.Dispose() }
 }

@@ -35,3 +35,13 @@ The output should identify a PE32 DLL for Intel 80386. The game loads this 32 bi
 ## Verify in the game
 
 Use a separate writable Combat test installation with the release assets installed according to the README. Close the game, copy the built `ddraw.dll` beside `Warcraft II BNE.exe`, and launch that executable from its folder. Enter a match, open the Game Menu, choose Classic, then return to Remastered. Verify that terrain, units and the sidebar switch correctly and that `Graphics/Classic.selected` appears in Classic and disappears in Remastered.
+
+## Package a release
+
+Set REMASTER_VERSION in renderer/src/update_notice.h to the release version. Put the same numeric version on the first line of update.txt and the player facing changes on subsequent lines. Upload update.txt as an asset of the latest GitHub release so older installations can display it.
+
+Build tools/merge_combat_menus.cpp with the StormLib v9.40 headers and Win32 import library. Package the helper and the matching Win32 StormLib.dll together in the installer’s Setup folder.
+
+```sh
+i686-w64-mingw32-g++ -I"$STORM_HEADERS" -DUNICODE -D_UNICODE -municode -Os -s -static-libgcc -static-libstdc++ tools/merge_combat_menus.cpp "$STORM_WIN32/StormLib.lib" -lcrypt32 -o Setup/merge_combat_menus.exe
+```

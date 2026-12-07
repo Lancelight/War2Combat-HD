@@ -7,10 +7,10 @@ index 7889b8e..6b0efc4 100644
  LDFLAGS   = -Iinc -Wall -Wl,--enable-stdcall-fixup -s
  CFLAGS    = -std=c99
 -LIBS      = -lgdi32 -lwinmm -lpsapi -ldbghelp -lole32
-+LIBS      = -ld3d11 -ldcomp -ldwmapi -lgdi32 -lwinmm -lpsapi -ldbghelp -lole32
++LIBS      = -lwininet -ladvapi32 -ld3d11 -ldcomp -ldwmapi -lgdi32 -lwinmm -lpsapi -ldbghelp -lole32
  
 -FILES = src/IDirect3D/IDirect3D.c \
-+FILES = lobby_visual.o src/bnet_hd.c src/sprite_modes.c src/graphics_menu.c src/world.c src/output.c src/human_sidebar_and_footmen.c src/IDirect3D/IDirect3D.c \
++FILES = src/update_notice.c lobby_visual.o src/bnet_hd.c src/sprite_modes.c src/graphics_menu.c src/world.c src/output.c src/human_sidebar_and_footmen.c src/IDirect3D/IDirect3D.c \
          src/IDirect3D/IDirect3D2.c \
          src/IDirect3D/IDirect3D3.c \
          src/IDirect3D/IDirect3D7.c \
@@ -662,11 +662,12 @@ diff --git a/src/wndproc.c b/src/wndproc.c
 index 230d050..6f2d21b 100644
 --- a/src/wndproc.c
 +++ b/src/wndproc.c
-@@ -5,6 +5,7 @@
+@@ -5,6 +5,8 @@
  #include "dd.h"
  #include "hook.h"
  #include "mouse.h"
 +#include "bnet_hd.h"
++#include "update_notice.h"
  #include "render_d3d9.h"
  #include "config.h"
  #include "screenshot.h"
@@ -688,10 +689,11 @@ index 230d050..6f2d21b 100644
          /* show resize cursor on window borders */
          if ((HWND)wParam == g_ddraw->hwnd)
          {
-@@ -784,5 +789,6 @@ LRESULT CALLBACK fake_WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
+@@ -784,5 +790,7 @@ LRESULT CALLBACK fake_WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
      }
      }
  
++    if (update_notice_message(hWnd,uMsg,wParam))return 0;
 +    if (graphics_menu_message(hWnd,uMsg))return 0;
      return CallWindowProcA(g_ddraw->wndproc, hWnd, uMsg, wParam, lParam);
  }
