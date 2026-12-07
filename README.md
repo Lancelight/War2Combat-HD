@@ -1,10 +1,10 @@
 # War2Combat HD
 
-This graphics mod adds Classic and Remastered modes to the Game Menu in Warcraft II Combat. The default profile renders an 832 by 480 game surface at 3840 by 2160 through OpenGL. The release caps rendering at 200 FPS with `maxfps=200` and `vsync=false`.
+This graphics mod adds Classic and Remastered modes to the Game Menu in Warcraft II Combat. By default the game uses the current Windows desktop resolution. The release caps rendering at 200 FPS with `maxfps=200` and `vsync=false`.
 
 ## Download and play the full game
 
-1. Download the [full English game with the remaster mod](https://github.com/Lancelight/War2Combat-HD/releases/download/v1.0.13/War2Combat-Remaster-Full-English.zip).
+1. Download the [full English game with the remaster mod](https://github.com/Lancelight/War2Combat-HD/releases/download/v1.0.14/War2Combat-Remaster-Full-English.zip).
 2. Right click the ZIP, choose **Extract All**, and select a new writable folder on any drive, such as `D:\Games\War2 Remaster`.
 3. Open the extracted folder and double click **Warcraft II BNE.exe**. The game and the remaster mod are ready to play.
 
@@ -12,7 +12,7 @@ This graphics mod adds Classic and Remastered modes to the Game Menu in Warcraft
 
 Use this option if you already have **War2Combat 5.0 English** with its supported widescreen executable. If you have Combat 4.6 or the installer reports an unsupported executable, use the full game download above in a separate folder to keep your existing game.
 
-1. Close the game and download the [remaster mod installer ZIP](https://github.com/Lancelight/War2Combat-HD/releases/download/v1.0.13/War2Combat-Remaster-Mod.zip).
+1. Close the game and download the [remaster mod installer ZIP](https://github.com/Lancelight/War2Combat-HD/releases/download/v1.0.14/War2Combat-Remaster-Mod.zip).
 2. Right click the ZIP, choose **Extract All**, and open the extracted installer folder. It contains **install_remaster.bat** and a **Game** folder. Leave them together.
 3. Double click **install_remaster.bat**. When it asks for your Combat folder, enter the folder where your existing **Warcraft II BNE.exe** lives. Press Enter to accept the default if you installed it in `C:\War2Combat`.
 4. When the installer says **Ready**, open your game folder and double click **Warcraft II BNE.exe**. Keep the extracted installer if you want to uninstall the mod later.
@@ -23,7 +23,20 @@ Both downloads start in Remastered mode on a fresh installation. During a match,
 
 ![Human expedition beside a snowbound forest and coastline in Remastered mode](screenshots/human-expedition.webp)
 
-The 4K profile uses a 3840 by 2160 game window for menus, Battle.net and gameplay. Alt+Enter switches between borderless fullscreen and a framed window. This fixes Battle.net lobby display and cursor problems on 4K screens. The original login and lobby controls stretch to fill the game window while Windows keeps its desktop resolution. The lobby uses the original War2 hand as a native Windows cursor, so the pointer moves independently of the lobby redraw.
+## Change the display resolution
+
+The default follows the primary Windows display each time the game starts. This applies to menus, Battle.net and matches. The renderer preserves the game’s aspect ratio.
+
+To fix a copy that opens at 4K, close the game and open `ddraw.ini` beside `Warcraft II BNE.exe` in Notepad. In the `[ddraw]` section, change the following four settings, save, and reopen the game.
+
+```ini
+width=0
+height=0
+fullscreen=true
+windowed=true
+```
+
+To pick a specific size, set `fullscreen=false`, keep `windowed=true`, and enter your preferred `width` and `height` in pixels, such as `1600` and `900`. Your choice takes effect the next time the game starts.
 
 ## Uninstall on Windows
 
