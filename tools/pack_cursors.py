@@ -54,7 +54,7 @@ def install(art, profile, size, original):
         dest=folder/'Cursors'/f'cursor{index}.ani'
         tmp=dest.with_suffix('.tmp');tmp.write_bytes(data);os.replace(tmp,dest)
     conf=folder/'HardwareCursor.ini';raw=conf.read_bytes()
-    tmp=conf.with_suffix('.tmp');tmp.write_bytes(re.sub(rb'(?m)^Size=[^\r\n]*',b'Size=1',raw));os.replace(tmp,conf)
+    tmp=conf.with_suffix('.tmp');tmp.write_bytes(re.sub(rb'(?m)^Size=[^\r\n]*',b'Size=0',raw));os.replace(tmp,conf)
     plugin=folder/'HardwareCursor.w2p'
     source=folder/'disabled/HardwareCursor.w2p'
     if not plugin.exists() or not filecmp.cmp(source,plugin,shallow=False):

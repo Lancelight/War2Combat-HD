@@ -1,2 +1,2 @@
-1.0.16
-You can now adjust the visible cursor position in screen pixels. Close Combat and edit Offset under [Cursor] in plugin\HardwareCursor.ini inside the installed game folder. The order is up, down, left, right. For example, Offset=2,0,0,3 moves the pointer two pixels up and three right. Save and restart Combat. Offset=0,0,0,0 restores the original position.
+1.0.17
+The hardware cursor now scales with the game window. At 2560 x 1440 the hand is 96 pixels wide, compared with 144 pixels at 4K. Automatic sizing is enabled by default. If you kept a custom plugin\HardwareCursor.ini, set Size=0 under [Cursor], save, and restart Combat. You can still adjust the pointer position with Offset.

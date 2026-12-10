@@ -76,9 +76,18 @@ HCURSOR cursor_offset_apply(HCURSOR owned)
 
 HANDLE WINAPI cursor_offset_load(HINSTANCE instance, LPCSTR name, UINT type, int cx, int cy, UINT flags)
 {
+    BOOL file_cursor = type == IMAGE_CURSOR && (flags & LR_LOADFROMFILE) && !(flags & LR_SHARED);
+    if (file_cursor && !cx && !cy) {
+        char size[32];
+        GetPrivateProfileStringA("Cursor", "Size", "0", size, sizeof(size), ".\\plugin\\HardwareCursor.ini");
+        /* Combat measures this temporary handle, then reloads the original HD
+           image at the final size. A 32 px hand belongs to the 480 line game. */
+        if (atof(size) == 0.0)
+            return LoadImageA(instance, name, type, 32, 32, flags);
+    }
     HANDLE loaded = LoadImageA(instance, name, type, cx, cy, flags);
     /* Combat first probes the native size, then loads the scaled cursor. */
-    if ((cx > 0 || cy > 0) && type == IMAGE_CURSOR && (flags & LR_LOADFROMFILE) && !(flags & LR_SHARED))
+    if ((cx > 0 || cy > 0) && file_cursor)
         return cursor_offset_apply(loaded);
     return loaded;
 }
