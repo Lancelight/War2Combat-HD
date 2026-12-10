@@ -6,6 +6,7 @@
 #include "hook.h"
 #include "bnet_hd.h"
 #include "war2_hand.h"
+#include "cursor_offset.h"
 
 
 /* Storm owns the real controls, focus and network state. Keep its window
@@ -159,6 +160,7 @@ BOOL bnet_hd_begin(HWND game)
     hand = (HCURSOR)CreateIconFromResourceEx((PBYTE)war2_hand_resource,
         sizeof(war2_hand_resource), FALSE, 0x00030000, GetSystemMetrics(SM_CXCURSOR),
         GetSystemMetrics(SM_CYCURSOR), LR_DEFAULTCOLOR);
+    hand = cursor_offset_apply(hand);
     view = game;
     timer = SetTimer(NULL, 0, 33, present);
     if (!timer) { bnet_hd_end(); return FALSE; }

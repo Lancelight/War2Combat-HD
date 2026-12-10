@@ -1,5 +1,5 @@
 diff --git a/Makefile b/Makefile
-index 7889b8e..6b0efc4 100644
+index 7889b8e..2d54aa0 100644
 --- a/Makefile
 +++ b/Makefile
 @@ -3,9 +3,9 @@
@@ -10,7 +10,7 @@ index 7889b8e..6b0efc4 100644
 +LIBS      = -lwininet -ladvapi32 -ld3d11 -ldcomp -ldwmapi -lgdi32 -lwinmm -lpsapi -ldbghelp -lole32
  
 -FILES = src/IDirect3D/IDirect3D.c \
-+FILES = src/update_notice.c lobby_visual.o src/bnet_hd.c src/sprite_modes.c src/graphics_menu.c src/world.c src/output.c src/human_sidebar_and_footmen.c src/IDirect3D/IDirect3D.c \
++FILES = src/cursor_offset.c src/update_notice.c lobby_visual.o src/bnet_hd.c src/sprite_modes.c src/graphics_menu.c src/world.c src/output.c src/human_sidebar_and_footmen.c src/IDirect3D/IDirect3D.c \
          src/IDirect3D/IDirect3D2.c \
          src/IDirect3D/IDirect3D3.c \
          src/IDirect3D/IDirect3D7.c \
@@ -182,6 +182,35 @@ index 8a8ceef..0269ad7 100644
  
              g_ddraw->ticks_limiter.use_blt_or_flip = x;
          }
+diff --git a/src/hook.c b/src/hook.c
+index a6fb2a5..49dbb5c 100644
+--- a/src/hook.c
++++ b/src/hook.c
+@@ -1,5 +1,6 @@
+ #define WIN32_LEAN_AND_MEAN
+ #include <windows.h>
++#include "cursor_offset.h"
+ #include <stdio.h>
+ #include <psapi.h>
+ #include "directinput.h"
+@@ -398,6 +399,8 @@ void hook_create(HOOKLIST* hooks, BOOL initial_hook)
+                         _strcmpi(mod_filename, "winmm") == 0)
+                     {
+                         hook_patch_iat_list(hmod, FALSE, hooks);
++                        if (_stricmp(mod_filename, "HardwareCursor") == 0)
++                            hook_patch_iat(hmod, FALSE, "user32.dll", "LoadImageA", (PROC)cursor_offset_load);
+                     }
+                 }
+             }
+@@ -474,6 +477,8 @@ void hook_revert(HOOKLIST* hooks)
+                         _strcmpi(mod_filename, "winmm") == 0)
+                     {
+                         hook_patch_iat_list(hmod, TRUE, hooks);
++                        if (_stricmp(mod_filename, "HardwareCursor") == 0)
++                            hook_patch_iat(hmod, TRUE, "user32.dll", "LoadImageA", (PROC)cursor_offset_load);
+                     }
+                 }
+             }
 diff --git a/src/render_ogl.c b/src/render_ogl.c
 index 87c6b1e..6557f84 100644
 --- a/src/render_ogl.c

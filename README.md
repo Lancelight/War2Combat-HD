@@ -4,7 +4,7 @@ This graphics mod adds Classic and Remastered modes to the Game Menu in Warcraft
 
 ## Download and play the full game
 
-1. Download the [full English game with the remaster mod](https://github.com/Lancelight/War2Combat-HD/releases/download/v1.0.15/War2Combat-Remaster-Full-English.zip).
+1. Download the [full English game with the remaster mod](https://github.com/Lancelight/War2Combat-HD/releases/download/v1.0.16/War2Combat-Remaster-Full-English.zip).
 2. Right click the ZIP, choose **Extract All**, and select a new writable folder on any drive, such as `D:\Games\War2 Remaster`.
 3. Open the extracted folder and double click **Warcraft II BNE.exe**. The game and the remaster mod are ready to play.
 
@@ -12,7 +12,7 @@ This graphics mod adds Classic and Remastered modes to the Game Menu in Warcraft
 
 The same installer detects English **Combat 4.6** (the plugins or GOG executable) and **Combat 5.0** (the widescreen executable). It keeps your game executable. The optional original CD executable from the 4.6 installer requires the original media and is unsupported.
 
-1. Close the game and download the [remaster mod installer ZIP](https://github.com/Lancelight/War2Combat-HD/releases/download/v1.0.15/War2Combat-Remaster-Mod.zip).
+1. Close the game and download the [remaster mod installer ZIP](https://github.com/Lancelight/War2Combat-HD/releases/download/v1.0.16/War2Combat-Remaster-Mod.zip).
 2. Right click the ZIP, choose **Extract All**, and open the extracted installer folder. It contains **install_remaster.bat** and the **Game** and **Setup** folders. Leave them together.
 3. Double click **install_remaster.bat**. When it asks for your Combat folder, enter the folder where your existing **Warcraft II BNE.exe** lives. Press Enter to accept the default if you installed it in `C:\War2Combat`.
 4. When the installer says **Ready**, open your game folder and double click **Warcraft II BNE.exe**. Keep the extracted installer if you want to uninstall the mod later.
@@ -37,6 +37,15 @@ windowed=true
 ```
 
 To pick a specific size, set `fullscreen=false`, keep `windowed=true`, and enter your preferred `width` and `height` in pixels, such as `1600` and `900`. Your choice takes effect the next time the game starts.
+
+## Adjust the cursor position
+
+If the pointer appears beside the spot where your click lands, you can move the pointer image in screen pixels. The same setting applies to the hardware cursor during play and the hand in the Battle.net lobby.
+
+1. Close Combat. Open the game folder containing `Warcraft II BNE.exe`, open its `plugin` folder, and edit `HardwareCursor.ini` in Notepad.
+2. Under `[Cursor]`, find `Offset=0,0,0,0`. The four numbers mean **up, down, left, right**, in that order. Each accepts a whole number from 0 to 1024.
+3. Move the image toward the spot where the click lands. For example, if the click lands two pixels above and three pixels to the right of the pointer tip, use `Offset=2,0,0,3`.
+4. Save the file and restart Combat. To restore the original position, set `Offset=0,0,0,0` and restart.
 
 ## Uninstall on Windows
 
