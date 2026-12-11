@@ -1,4 +1,5 @@
 #include "world.h"
+#include "d3d9_scene.h"
 #include "lodepng.h"
 #include <stdint.h>
 #include <stdio.h>
@@ -498,8 +499,8 @@ void world_init(GLuint program,int width,int height){
         GetEnvironmentVariableA("WAR2_NATIVE_SPRITE_TEST",option,sizeof(option))==1 && option[0]=='1';
     gameplay.map_uniform=glGetUniformLocation(program,"GameplayMinimap");
     gameplay.view_uniform=glGetUniformLocation(program,"GameplayView");
-    gameplay.blend=(PFNGLBLENDFUNCPROC)GetProcAddress(g_oglu_hmodule,"glBlendFunc");
-    gameplay.disable=(PFNGLDISABLEPROC)GetProcAddress(g_oglu_hmodule,"glDisable");
+    gameplay.blend=(PFNGLBLENDFUNCPROC)(g_oglu_hmodule && !d3d9_scene_active() ? GetProcAddress(g_oglu_hmodule,"glBlendFunc") : xwglGetProcAddress("glBlendFunc"));
+    gameplay.disable=(PFNGLDISABLEPROC)(g_oglu_hmodule && !d3d9_scene_active() ? GetProcAddress(g_oglu_hmodule,"glDisable") : xwglGetProcAddress("glDisable"));
     gameplay.enabled=gameplay.blend && gameplay.disable && gameplay.map_uniform>=0 && direct_scene.command>=0 && direct_scene.atlas>=0 && direct_scene.rect>=0 && direct_scene.pass>=0 &&
         gameplay_renderer_requested(direct_scene.enabled);
     GLfloat map_size[]={(float)width,(float)(height+unit_table_rows)};

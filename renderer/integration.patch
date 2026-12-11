@@ -1,5 +1,5 @@
 diff --git a/Makefile b/Makefile
-index 7889b8e..8472180 100644
+index 7889b8e..6810f23 100644
 --- a/Makefile
 +++ b/Makefile
 @@ -3,9 +3,9 @@
@@ -10,7 +10,7 @@ index 7889b8e..8472180 100644
 +LIBS      = -ld3dcompiler_47 -lwininet -ladvapi32 -ld3d11 -ldcomp -ldwmapi -lgdi32 -lwinmm -lpsapi -ldbghelp -lole32
  
 -FILES = src/IDirect3D/IDirect3D.c \
-+FILES = src/d3d_footman.c src/cursor_offset.c src/update_notice.c lobby_visual.o src/bnet_hd.c src/sprite_modes.c src/graphics_menu.c src/world.c src/output.c src/human_sidebar_and_footmen.c src/IDirect3D/IDirect3D.c \
++FILES = src/d3d9_scene.c src/d3d_footman.c src/cursor_offset.c src/update_notice.c lobby_visual.o src/bnet_hd.c src/sprite_modes.c src/graphics_menu.c src/world.c src/output.c src/human_sidebar_and_footmen.c src/IDirect3D/IDirect3D.c \
          src/IDirect3D/IDirect3D2.c \
          src/IDirect3D/IDirect3D3.c \
          src/IDirect3D/IDirect3D7.c \
@@ -63,8 +63,23 @@ index f23fef6..76d25f3 100644
  typedef HRESULT(__stdcall* SETPROCESSDPIAWERENESSPROC)(PROCESS_DPI_AWARENESS);
  typedef BOOL(__stdcall* SETPROCESSDPIAWAREPROC)();
  typedef BOOL(__stdcall* SETPROCESSDPIAWARENESSCONTEXTPROC)(DPI_AWARENESS_CONTEXT);
+diff --git a/inc/opengl_utils.h b/inc/opengl_utils.h
+index ccccb75..8e94797 100644
+--- a/inc/opengl_utils.h
++++ b/inc/opengl_utils.h
+@@ -109,6 +109,10 @@ extern PFNGLCHECKFRAMEBUFFERSTATUSPROC glCheckFramebufferStatus;
+ extern PFNGLDELETEFRAMEBUFFERSPROC glDeleteFramebuffers;
+ extern PFNGLTEXBUFFERPROC glTexBuffer;
+ 
++BOOL oglu_load_d3d12(void);
++BOOL oglu_using_d3d12(void);
++BOOL oglu_set_pixel_format(HDC dc, const PIXELFORMATDESCRIPTOR *pfd);
++BOOL oglu_swap(HDC dc);
+ extern HMODULE g_oglu_hmodule;
+ extern BOOL g_oglu_got_version2;
+ extern BOOL g_oglu_got_version3;
 diff --git a/src/config.c b/src/config.c
-index 2112bcc..9f81ea0 100644
+index 2112bcc..b068452 100644
 --- a/src/config.c
 +++ b/src/config.c
 @@ -112,6 +112,16 @@ void cfg_load()
@@ -84,32 +99,45 @@ index 2112bcc..9f81ea0 100644
      if (cfg_get_bool("singlecpu", TRUE))
      {
          SetProcessAffinityMask(GetCurrentProcess(), 1);
-@@ -149,14 +159,18 @@ void cfg_load()
+@@ -147,33 +157,13 @@ void cfg_load()
+     {
+         g_ddraw->renderer = d3d9_render_main;
      }
-     else if (tolower(tmp[0]) == 'o') /* opengl */
+-    else if (tolower(tmp[0]) == 'o') /* opengl */
++    else
      {
 -        if (oglu_load_dll())
 -        {
 +        BOOL simulate_failure = GetFileAttributesA("simulate-opengl-failure.flag") != INVALID_FILE_ATTRIBUTES;
-+        if (!simulate_failure && oglu_load_dll())
++        if ((!simulate_failure && oglu_load_dll()) || oglu_load_d3d12())
              g_ddraw->renderer = ogl_render_main;
 -        }
          else
-         {
+-        {
 -            g_ddraw->show_driver_warning = TRUE;
 -            g_ddraw->renderer = gdi_render_main;
-+            FILE *log = fopen("fallback-test.log", "a");
-+            if (log)
-+            {
-+                fprintf(log, "OpenGL load failure (%s). Trying Direct3D 9.\n", simulate_failure ? "simulated" : "actual");
-+                fclose(log);
-+            }
-+            g_ddraw->renderer = d3d9_render_main;
-         }
+-        }
+-    }
+-    else /* auto */
+-    {
+-        if (!g_ddraw->wine && d3d9_is_available())
+-        {
+             g_ddraw->renderer = d3d9_render_main;
+-        }
+-        else if (oglu_load_dll())
+-        {
+-            g_ddraw->renderer = ogl_render_main;
+-        }
+-        else
+-        {
+-            g_ddraw->show_driver_warning = TRUE;
+-            g_ddraw->renderer = gdi_render_main;
+-        }
      }
-     else /* auto */
+ }
+ 
 diff --git a/src/dd.c b/src/dd.c
-index a7d7149..ad4d491 100644
+index a7d7149..e3353ae 100644
 --- a/src/dd.c
 +++ b/src/dd.c
 @@ -3,6 +3,7 @@
@@ -150,6 +178,15 @@ index a7d7149..ad4d491 100644
          real_SetWindowPos(g_ddraw->hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED);
          real_MoveWindow(g_ddraw->hwnd, dst.left, dst.top, (dst.right - dst.left), (dst.bottom - dst.top), TRUE);
  
+@@ -830,7 +844,7 @@ HRESULT dd_SetCooperativeLevel(HWND hwnd, DWORD dwFlags)
+             pfd.cColorBits = g_ddraw->render.bpp ? g_ddraw->render.bpp : g_ddraw->mode.dmBitsPerPel;
+             pfd.iLayerType = PFD_MAIN_PLANE;
+ 
+-            SetPixelFormat(g_ddraw->render.hdc, ChoosePixelFormat(g_ddraw->render.hdc, &pfd), &pfd);
++            oglu_set_pixel_format(g_ddraw->render.hdc, &pfd);
+         }
+ 
+         if (!g_ddraw->devmode)
 @@ -943,6 +957,7 @@ ULONG dd_Release()
  
      if (g_ddraw->ref == 0)
@@ -207,7 +244,7 @@ index 8a8ceef..6d1bb56 100644
              g_ddraw->ticks_limiter.use_blt_or_flip = x;
          }
 diff --git a/src/hook.c b/src/hook.c
-index a6fb2a5..49dbb5c 100644
+index a6fb2a5..ef98b52 100644
 --- a/src/hook.c
 +++ b/src/hook.c
 @@ -1,5 +1,6 @@
@@ -217,7 +254,15 @@ index a6fb2a5..49dbb5c 100644
  #include <stdio.h>
  #include <psapi.h>
  #include "directinput.h"
-@@ -398,6 +399,8 @@ void hook_create(HOOKLIST* hooks, BOOL initial_hook)
+@@ -389,6 +390,7 @@ void hook_create(HOOKLIST* hooks, BOOL initial_hook)
+ 
+                     /* Don't hook reshade/swiftshader/mesa3d */
+                     if (_strcmpi(mod_filename, "opengl32") == 0 ||
++                        _strcmpi(mod_filename, "libgallium_wgl") == 0 ||
+                         _strcmpi(mod_filename, "d3d9") == 0 ||
+                         _strcmpi(mod_filename, "Shw32") == 0)
+                         continue;
+@@ -398,6 +400,8 @@ void hook_create(HOOKLIST* hooks, BOOL initial_hook)
                          _strcmpi(mod_filename, "winmm") == 0)
                      {
                          hook_patch_iat_list(hmod, FALSE, hooks);
@@ -226,7 +271,7 @@ index a6fb2a5..49dbb5c 100644
                      }
                  }
              }
-@@ -474,6 +477,8 @@ void hook_revert(HOOKLIST* hooks)
+@@ -474,6 +478,8 @@ void hook_revert(HOOKLIST* hooks)
                          _strcmpi(mod_filename, "winmm") == 0)
                      {
                          hook_patch_iat_list(hmod, TRUE, hooks);
@@ -235,31 +280,89 @@ index a6fb2a5..49dbb5c 100644
                      }
                  }
              }
+diff --git a/src/opengl_utils.c b/src/opengl_utils.c
+index 0f8dc63..0744120 100644
+--- a/src/opengl_utils.c
++++ b/src/opengl_utils.c
+@@ -90,6 +90,50 @@ BOOL g_oglu_got_version2;
+ BOOL g_oglu_got_version3;
+ char g_oglu_version[128];
+ 
++static HMODULE mesa;
++static int (WINAPI *mesa_choose)(HDC, const PIXELFORMATDESCRIPTOR *);
++static BOOL (WINAPI *mesa_set)(HDC, int, const PIXELFORMATDESCRIPTOR *);
++static BOOL (WINAPI *mesa_swap)(HDC);
++
++BOOL oglu_using_d3d12(void)
++{
++    return mesa && mesa == g_oglu_hmodule;
++}
++
++BOOL oglu_set_pixel_format(HDC dc, const PIXELFORMATDESCRIPTOR *pfd)
++{
++    if (oglu_using_d3d12())
++        return mesa_set(dc, mesa_choose(dc, pfd), pfd);
++    return SetPixelFormat(dc, ChoosePixelFormat(dc, pfd), pfd);
++}
++
++BOOL oglu_swap(HDC dc)
++{
++    return oglu_using_d3d12() ? mesa_swap(dc) : SwapBuffers(dc);
++}
++
++BOOL oglu_load_d3d12(void)
++{
++    WCHAR path[MAX_PATH];
++    const WCHAR name[] = L"MesaD3D12\\opengl32.dll";
++    DWORD length = GetModuleFileNameW(NULL, path, MAX_PATH);
++    if (!length || length >= MAX_PATH || GetFileAttributesA("simulate-d3d12-failure.flag") != INVALID_FILE_ATTRIBUTES)
++        return FALSE;
++    WCHAR *base = wcsrchr(path, L'\\');
++    if (!base || (size_t)(base + 1 - path) + sizeof(name)/sizeof(*name) > MAX_PATH)
++        return FALSE;
++    wcscpy(base + 1, name);
++    SetEnvironmentVariableA("GALLIUM_DRIVER", "d3d12");
++    mesa = LoadLibraryExW(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
++    if (!mesa) return FALSE;
++    mesa_choose = (void *)GetProcAddress(mesa, "wglChoosePixelFormat");
++    mesa_set = (void *)GetProcAddress(mesa, "wglSetPixelFormat");
++    mesa_swap = (void *)GetProcAddress(mesa, "wglSwapBuffers");
++    if (!mesa_choose || !mesa_set || !mesa_swap) return FALSE;
++    g_oglu_hmodule = mesa;
++    return oglu_load_dll();
++}
++
+ BOOL oglu_load_dll()
+ {
+     if (!g_oglu_hmodule)
 diff --git a/src/render_d3d9.c b/src/render_d3d9.c
-index 9e93450..5afb502 100644
+index 9e93450..1b7289b 100644
 --- a/src/render_d3d9.c
 +++ b/src/render_d3d9.c
-@@ -9,6 +9,10 @@
+@@ -9,6 +9,14 @@
  #include "utils.h"
  #include "wndproc.h"
  #include "debug.h"
-+#include "d3d_footman.h"
++#include "d3d9_scene.h"
++#include "world.h"
++#include "bnet_hd.h"
++void footman_update_scene(const unsigned char *,int,int);
++void footman_present(HWND);
 +#include "unit_draws.h"
 +void graphics_menu_init(void);
 +BOOL graphics_menu_update(void);
  
  
  static BOOL d3d9_create_resouces();
-@@ -336,6 +340,17 @@ DWORD WINAPI d3d9_render_main(void)
+@@ -336,6 +344,16 @@ DWORD WINAPI d3d9_render_main(void)
  
      fpsl_init();
  
-+    BOOL demo = g_ddraw->bpp == 8 && GetFileAttributesA("simulate-opengl-failure.flag") != INVALID_FILE_ATTRIBUTES &&
-+                GetFileAttributesA("Graphics/Classic.selected") == INVALID_FILE_ATTRIBUTES;
-+    if (demo) {
-+        demo = d3d_footman_init(g_d3d9.device);
-+        if (demo) graphics_menu_init();
-+    }
++    BOOL hd = g_ddraw->bpp == 8 && d3d9_scene_init(&g_d3d9,g_ddraw->width,g_ddraw->height);
++    BYTE *snapshot=hd?malloc((size_t)g_ddraw->width*g_ddraw->height):NULL;
++    int scene_palette[256]={0};
++    BOOL gameplay=FALSE,remastered=TRUE,had_gameplay=FALSE;
++    if(hd)graphics_menu_init();
 +    LARGE_INTEGER frequency,begin,last;
 +    QueryPerformanceFrequency(&frequency);
 +    last.QuadPart=0;
@@ -268,23 +371,106 @@ index 9e93450..5afb502 100644
      BOOL needs_update = FALSE;
  
      DWORD timeout = g_ddraw->render.minfps > 0 ? g_ddraw->render.minfps_tick_len : 200;
-@@ -350,6 +365,7 @@ DWORD WINAPI d3d9_render_main(void)
+@@ -350,7 +368,10 @@ DWORD WINAPI d3d9_render_main(void)
          static int tex_index = 0, pal_index = 0;
  
          fpsl_frame_start();
 +        QueryPerformanceCounter(&begin);
  
++        BOOL changed=FALSE;
++        if(gameplay && g_ddraw->render.minfps<0) WaitForSingleObject(g_ddraw->render.sem,16);
          EnterCriticalSection(&g_ddraw->cs);
  
-@@ -448,6 +464,7 @@ DWORD WINAPI d3d9_render_main(void)
+         if (g_ddraw->primary && 
+@@ -375,27 +396,40 @@ DWORD WINAPI d3d9_render_main(void)
+ 
+             if (InterlockedExchange(&g_ddraw->render.surface_updated, FALSE) || g_ddraw->render.minfps == -2)
+             {
+-                if (++tex_index >= D3D9_TEXTURE_COUNT)
+-                    tex_index = 0;
++                if(hd){
++                    world_snapshot_units();
++                    gameplay=world_select_gameplay(g_ddraw->primary->palette->data_bgr);
++                    if(!gameplay)remastered=graphics_menu_update();
++                    if(!gameplay && remastered && snapshot){
++                        for(int y=0;y<g_ddraw->height;y++)
++                            memcpy(snapshot+y*g_ddraw->width,(BYTE*)g_ddraw->primary->surface+y*g_ddraw->primary->l_pitch,g_ddraw->width);
++                        memcpy(scene_palette,g_ddraw->primary->palette->data_bgr,sizeof(scene_palette));
++                        changed=TRUE;
++                    }
++                }
++                if(!gameplay){
++                    if (++tex_index >= D3D9_TEXTURE_COUNT)
++                        tex_index = 0;
+ 
+-                RECT rc = { 0, 0, g_ddraw->width, g_ddraw->height };
++                    RECT rc = { 0, 0, g_ddraw->width, g_ddraw->height };
+ 
+-                if (SUCCEEDED(IDirect3DDevice9_SetTexture(g_d3d9.device, 0, (IDirect3DBaseTexture9*)g_d3d9.surface_tex[tex_index])) &&
+-                    SUCCEEDED(IDirect3DTexture9_LockRect(g_d3d9.surface_tex[tex_index], 0, &lock_rc, &rc, 0)))
+-                {
+-                    unsigned char* src = (unsigned char*)g_ddraw->primary->surface;
+-                    unsigned char* dst = (unsigned char*)lock_rc.pBits;
+-
+-                    int i;
+-                    for (i = 0; i < g_ddraw->height; i++)
++                    if (SUCCEEDED(IDirect3DDevice9_SetTexture(g_d3d9.device, 0, (IDirect3DBaseTexture9*)g_d3d9.surface_tex[tex_index])) &&
++                        SUCCEEDED(IDirect3DTexture9_LockRect(g_d3d9.surface_tex[tex_index], 0, &lock_rc, &rc, 0)))
+                     {
+-                        memcpy(dst, src, g_ddraw->primary->l_pitch);
++                        unsigned char* src = (unsigned char*)g_ddraw->primary->surface;
++                        unsigned char* dst = (unsigned char*)lock_rc.pBits;
+ 
+-                        src += g_ddraw->primary->l_pitch;
+-                        dst += lock_rc.Pitch;
+-                    }
++                        int i;
++                        for (i = 0; i < g_ddraw->height; i++)
++                        {
++                            memcpy(dst, src, g_ddraw->primary->l_pitch);
+ 
+-                    IDirect3DTexture9_UnlockRect(g_d3d9.surface_tex[tex_index], 0);
++                            src += g_ddraw->primary->l_pitch;
++                            dst += lock_rc.Pitch;
++                        }
++
++                        IDirect3DTexture9_UnlockRect(g_d3d9.surface_tex[tex_index], 0);
++                    }
+                 }
+             }
+ 
+@@ -447,10 +481,28 @@ DWORD WINAPI d3d9_render_main(void)
+         LeaveCriticalSection(&g_ddraw->cs);
  
          IDirect3DDevice9_BeginScene(g_d3d9.device);
-         IDirect3DDevice9_DrawPrimitive(g_d3d9.device, D3DPT_TRIANGLESTRIP, 0, 2);
-+        if (demo && graphics_menu_update() && !needs_update && !g_ddraw->bnet_active) d3d_footman_present(g_d3d9.device,g_ddraw->width,g_ddraw->height);
+-        IDirect3DDevice9_DrawPrimitive(g_d3d9.device, D3DPT_TRIANGLESTRIP, 0, 2);
++        if(hd && (gameplay || remastered || g_ddraw->bnet_active) && (!needs_update || g_ddraw->bnet_active)){
++            d3d9_scene_begin(tex_index,pal_index);
++            if(g_ddraw->bnet_active && bnet_hd_active()){
++                bnet_hd_draw_gl(g_ddraw->render.width,g_ddraw->render.height);
++            }else{
++                BOOL dialog=changed && world_update_multiplayer_dialog(snapshot,g_ddraw->width);
++                if(changed && !dialog){
++                    footman_update_scene(snapshot,g_ddraw->width,!world_has_unit_commands());
++                    world_update(snapshot,g_ddraw->width,scene_palette);
++                }
++                footman_present(g_ddraw->hwnd);
++                world_present();
++                if(gameplay){world_draw_gameplay();had_gameplay=TRUE;}
++                else if(had_gameplay && sprite_match_modal() && world_overlay_dialog()){
++                    world_draw_gameplay();d3d9_scene_surface(16);
++                }else{had_gameplay=FALSE;d3d9_scene_surface(0);}
++            }
++            d3d9_scene_end();
++        }else IDirect3DDevice9_DrawPrimitive(g_d3d9.device,D3DPT_TRIANGLESTRIP,0,2);
          IDirect3DDevice9_EndScene(g_d3d9.device);
  
-         if (g_ddraw->bnet_active)
-@@ -460,16 +477,44 @@ DWORD WINAPI d3d9_render_main(void)
+-        if (g_ddraw->bnet_active)
++        if (g_ddraw->bnet_active && !(hd && bnet_hd_active()))
+         {
+             IDirect3DDevice9_Clear(g_d3d9.device, 0, NULL, D3DCLEAR_TARGET, D3DCOLOR_XRGB(0, 0, 0), 1.0f, 0);
+         }
+@@ -460,16 +512,45 @@ DWORD WINAPI d3d9_render_main(void)
              DWORD_PTR result;
              SendMessageTimeout(g_ddraw->hwnd, WM_D3D9DEVICELOST, 0, 0, 0, 1000, &result);
          }
@@ -326,11 +512,12 @@ index 9e93450..5afb502 100644
      if (g_ddraw->vhack)
          InterlockedExchange(&g_ddraw->upscale_hack_active, FALSE);
  
-+    if (demo) d3d_footman_close();
++    free(snapshot);
++    if(hd)d3d9_scene_close();
      return 0;
  }
 diff --git a/src/render_ogl.c b/src/render_ogl.c
-index 87c6b1e..6557f84 100644
+index 87c6b1e..c10e3a3 100644
 --- a/src/render_ogl.c
 +++ b/src/render_ogl.c
 @@ -1,4 +1,5 @@
@@ -339,9 +526,11 @@ index 87c6b1e..6557f84 100644
  #include <stdio.h>
  #include "config.h"
  #include "fps_limiter.h"
-@@ -8,10 +9,25 @@
+@@ -7,11 +8,27 @@
+ #include "ddsurface.h"
  #include "openglshader.h"
  #include "render_gdi.h"
++#include "render_d3d9.h"
  #include "render_ogl.h"
 +#include "world.h"
 +#include "unit_draws.h"
@@ -365,10 +554,30 @@ index 87c6b1e..6557f84 100644
  static HGLRC ogl_create_core_context(HDC hdc);
  static HGLRC ogl_create_context(HDC hdc);
  static void ogl_build_programs();
-@@ -51,7 +67,15 @@ DWORD WINAPI ogl_render_main(void)
+@@ -28,6 +45,8 @@ static OGLRENDERER g_ogl;
+ DWORD WINAPI ogl_render_main(void)
+ {
+     Sleep(500);
++retry:
++    ZeroMemory(&g_ogl, sizeof(g_ogl));
+     g_ogl.got_error = g_ogl.use_opengl = FALSE;
+ 
+     g_ogl.context = ogl_create_context(g_ddraw->render.hdc);
+@@ -51,13 +70,42 @@ DWORD WINAPI ogl_render_main(void)
          g_ogl.got_error = g_ogl.got_error || glGetError() != GL_NO_ERROR;
          g_ogl.use_opengl = (g_ogl.main_program || g_ddraw->bpp == 16 || g_ddraw->bpp == 32) && !g_ogl.got_error;
  
++        const char *device = (const char *)glGetString(GL_RENDERER);
++        if (g_ddraw->bpp == 8 && g_ddraw->shader[0] && !g_ogl.scale_program)
++            g_ogl.use_opengl = FALSE;
++        if (oglu_using_d3d12() && (!device || !strstr(device, "D3D12") || strstr(device, "Microsoft Basic Render")))
++            g_ogl.use_opengl = FALSE;
++        FILE *log = fopen("renderer-backend.log", "a");
++        if (log) {
++            fprintf(log, "%s: %s, GL %s, shader %u, ready %d\n", oglu_using_d3d12() ? "Direct3D 12" : "OpenGL",
++                device ? device : "unknown", glGetString(GL_VERSION), g_ogl.scale_program, g_ogl.use_opengl);
++            fclose(log);
++        }
 +        graphics_menu_init();
 +        if (g_ogl.use_opengl && g_ddraw->bpp == 8)
 +            footman_init(g_ogl.scale_program,g_ddraw->width,g_ddraw->height);
@@ -381,7 +590,23 @@ index 87c6b1e..6557f84 100644
  
          ogl_delete_context(g_ogl.context);
      }
-@@ -78,7 +102,17 @@ static HGLRC ogl_create_core_context(HDC hdc)
+ 
+     if (!g_ogl.use_opengl)
+     {
++        if (!oglu_using_d3d12() && oglu_load_d3d12())
++        {
++            PIXELFORMATDESCRIPTOR pfd = { sizeof(pfd), 1, PFD_DRAW_TO_WINDOW | PFD_DOUBLEBUFFER | PFD_SUPPORT_OPENGL, PFD_TYPE_RGBA, 32 };
++            if (oglu_set_pixel_format(g_ddraw->render.hdc, &pfd))
++                goto retry;
++        }
++        g_ddraw->renderer = d3d9_render_main;
++        if (d3d9_create())
++            return d3d9_render_main();
++        d3d9_release();
+         g_ddraw->show_driver_warning = TRUE;
+         g_ddraw->renderer = gdi_render_main;
+         gdi_render_main();
+@@ -78,7 +126,17 @@ static HGLRC ogl_create_core_context(HDC hdc)
          WGL_CONTEXT_PROFILE_MASK_ARB, WGL_CONTEXT_CORE_PROFILE_BIT_ARB,
          0 };
  
@@ -400,7 +625,7 @@ index 87c6b1e..6557f84 100644
      BOOL made_current = context && xwglMakeCurrent(hdc, context);
  
      if (made_current)
-@@ -407,6 +441,7 @@ static void ogl_init_scale_program()
+@@ -407,6 +465,7 @@ static void ogl_init_scale_program()
  
      glUseProgram(g_ogl.scale_program);
  
@@ -408,7 +633,7 @@ index 87c6b1e..6557f84 100644
      GLint vertex_coord_attr_loc = glGetAttribLocation(g_ogl.scale_program, "VertexCoord");
      g_ogl.scale_tex_coord_attr_loc = glGetAttribLocation(g_ogl.scale_program, "TexCoord");
      g_ogl.frame_count_uni_loc = glGetUniformLocation(g_ogl.scale_program, "FrameCount");
-@@ -559,6 +594,11 @@ static void ogl_render()
+@@ -559,6 +618,11 @@ static void ogl_render()
  {
      BOOL needs_update = FALSE;
      LONG clear_count = 0;
@@ -420,7 +645,7 @@ index 87c6b1e..6557f84 100644
  
      glViewport(
          g_ddraw->render.viewport.x, g_ddraw->render.viewport.y,
-@@ -578,6 +618,18 @@ static void ogl_render()
+@@ -578,6 +642,18 @@ static void ogl_render()
      while (g_ogl.use_opengl && g_ddraw->render.run &&
          (g_ddraw->render.minfps < 0 || WaitForSingleObject(g_ddraw->render.sem, timeout) != WAIT_FAILED))
      {
@@ -432,14 +657,14 @@ index 87c6b1e..6557f84 100644
 +        if (g_ddraw->bnet_active && bnet_hd_active()) {
 +            gameplay_background=FALSE;
 +            if (bnet_hd_draw_gl(g_ddraw->render.width, g_ddraw->render.height))
-+                SwapBuffers(g_ddraw->render.hdc);
++                oglu_swap(g_ddraw->render.hdc);
 +            Sleep(10);
 +            continue;
 +        }
  #if _DEBUG
          dbg_draw_frame_info_start();
  #endif
-@@ -588,6 +640,7 @@ static void ogl_render()
+@@ -588,6 +664,7 @@ static void ogl_render()
          static int tex_index = 0, pal_index = 0;
  
          BOOL scale_changed = FALSE;
@@ -447,7 +672,7 @@ index 87c6b1e..6557f84 100644
  
          if (InterlockedExchange(&g_ddraw->render.clear_screen, FALSE))
              clear_count = 10;
-@@ -639,27 +692,43 @@ static void ogl_render()
+@@ -639,27 +716,43 @@ static void ogl_render()
  
              if (InterlockedExchange(&g_ddraw->render.surface_updated, FALSE) || g_ddraw->render.minfps == -2)
              {
@@ -512,7 +737,7 @@ index 87c6b1e..6557f84 100644
              }
  
              static int error_check_count = 0;
-@@ -704,6 +773,14 @@ static void ogl_render()
+@@ -704,6 +797,14 @@ static void ogl_render()
          }
  
          LeaveCriticalSection(&g_ddraw->cs);
@@ -527,7 +752,7 @@ index 87c6b1e..6557f84 100644
  
          if (g_ddraw->wine)
          {
-@@ -762,7 +839,18 @@ static void ogl_render()
+@@ -762,7 +863,18 @@ static void ogl_render()
              glActiveTexture(GL_TEXTURE0);
          }
  
@@ -547,7 +772,7 @@ index 87c6b1e..6557f84 100644
          {
              /* draw surface into framebuffer */
              glUseProgram(g_ogl.main_program);
-@@ -777,9 +865,7 @@ static void ogl_render()
+@@ -777,9 +889,7 @@ static void ogl_render()
  
              glBindFramebuffer(GL_FRAMEBUFFER, 0);
  
@@ -558,7 +783,7 @@ index 87c6b1e..6557f84 100644
              if (g_ddraw->child_window_exists)
              {
                  glViewport(0, g_ddraw->render.height - g_ddraw->height, g_ddraw->width, g_ddraw->height);
-@@ -796,6 +882,9 @@ static void ogl_render()
+@@ -796,6 +906,9 @@ static void ogl_render()
              /* apply filter */
  
              glUseProgram(g_ogl.scale_program);
@@ -568,7 +793,7 @@ index 87c6b1e..6557f84 100644
              glActiveTexture(GL_TEXTURE0);
              glBindTexture(GL_TEXTURE_2D, g_ogl.frame_buffer_tex_id);
  
-@@ -803,9 +892,20 @@ static void ogl_render()
+@@ -803,9 +916,20 @@ static void ogl_render()
              if (g_ogl.frame_count_uni_loc != -1)
                  glUniform1i(g_ogl.frame_count_uni_loc, frames++);
  
@@ -589,7 +814,7 @@ index 87c6b1e..6557f84 100644
          }
          else if (g_oglu_got_version3 && g_ogl.main_program)
          {
-@@ -823,10 +923,12 @@ static void ogl_render()
+@@ -823,10 +947,12 @@ static void ogl_render()
              glEnd();
          }
  
@@ -601,12 +826,12 @@ index 87c6b1e..6557f84 100644
 +        {
 +            if (g_ddraw->bnet_active)
 +                glClear(GL_COLOR_BUFFER_BIT);
-+            SwapBuffers(g_ddraw->render.hdc);
++            oglu_swap(g_ddraw->render.hdc);
 +        }
  
  #if _DEBUG
          dbg_draw_frame_info_end();
-@@ -837,6 +939,7 @@ static void ogl_render()
+@@ -837,6 +963,7 @@ static void ogl_render()
  
      if (g_ddraw->vhack)
          InterlockedExchange(&g_ddraw->upscale_hack_active, FALSE);

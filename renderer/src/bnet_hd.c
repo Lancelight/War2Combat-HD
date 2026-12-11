@@ -57,14 +57,16 @@ static BYTE *pixels;
 static BYTE previous[640 * 480 * 4];
 static BOOL presented;
 static BOOL use_game_output;
+#include "d3d9_scene.h"
 BOOL output_supports_lobby(void);
 void output_lobby(const BYTE *, int, int);
 
 BOOL bnet_hd_draw_gl(int width, int height)
 {
     EnterCriticalSection(&g_ddraw->cs);
-    BOOL ready = use_game_output && presented && output_supports_lobby();
-    if (ready) output_lobby(previous, width, height);
+    BOOL ready = use_game_output && presented && (d3d9_scene_active() || output_supports_lobby());
+    if (ready && d3d9_scene_active()) d3d9_scene_lobby(previous, width, height);
+    else if (ready) output_lobby(previous, width, height);
     LeaveCriticalSection(&g_ddraw->cs);
     return ready;
 }
@@ -144,7 +146,7 @@ BOOL bnet_hd_begin(HWND game)
 {
     RECT viewport;
     if (!real_GetClientRect(game,&viewport) || viewport.right<1280 || viewport.bottom<720) return FALSE;
-    use_game_output = output_supports_lobby();
+    use_game_output = d3d9_scene_active() || output_supports_lobby();
     if (!use_game_output && !lobby_visual_begin(game,viewport.right,viewport.bottom)) return FALSE;
     canvas = CreateCompatibleDC(NULL);
     BITMAPINFO info = {0};
