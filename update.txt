@@ -1,2 +1,3 @@
-1.0.18
+1.0.19
+Remastered graphics now try OpenGL first, then Direct3D 12 and Direct3D 9 if needed. The Direct3D 9 renderer draws HD terrain, units and the game interface.
 The Combat 5.0 installer now accepts an existing custom War2Patch.mpq. It saves the original in Remaster backups before installing the remaster patch. Uninstall restores the original.

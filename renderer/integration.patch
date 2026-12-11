@@ -79,7 +79,7 @@ index ccccb75..8e94797 100644
  extern BOOL g_oglu_got_version2;
  extern BOOL g_oglu_got_version3;
 diff --git a/src/config.c b/src/config.c
-index 2112bcc..b068452 100644
+index 2112bcc..b4ba1a3 100644
 --- a/src/config.c
 +++ b/src/config.c
 @@ -112,6 +112,16 @@ void cfg_load()
@@ -99,7 +99,7 @@ index 2112bcc..b068452 100644
      if (cfg_get_bool("singlecpu", TRUE))
      {
          SetProcessAffinityMask(GetCurrentProcess(), 1);
-@@ -147,33 +157,13 @@ void cfg_load()
+@@ -147,33 +157,12 @@ void cfg_load()
      {
          g_ddraw->renderer = d3d9_render_main;
      }
@@ -108,8 +108,7 @@ index 2112bcc..b068452 100644
      {
 -        if (oglu_load_dll())
 -        {
-+        BOOL simulate_failure = GetFileAttributesA("simulate-opengl-failure.flag") != INVALID_FILE_ATTRIBUTES;
-+        if ((!simulate_failure && oglu_load_dll()) || oglu_load_d3d12())
++        if (oglu_load_dll() || oglu_load_d3d12())
              g_ddraw->renderer = ogl_render_main;
 -        }
          else
@@ -281,7 +280,7 @@ index a6fb2a5..ef98b52 100644
                  }
              }
 diff --git a/src/opengl_utils.c b/src/opengl_utils.c
-index 0f8dc63..0744120 100644
+index 0f8dc63..4648e92 100644
 --- a/src/opengl_utils.c
 +++ b/src/opengl_utils.c
 @@ -90,6 +90,50 @@ BOOL g_oglu_got_version2;
@@ -315,7 +314,7 @@ index 0f8dc63..0744120 100644
 +    WCHAR path[MAX_PATH];
 +    const WCHAR name[] = L"MesaD3D12\\opengl32.dll";
 +    DWORD length = GetModuleFileNameW(NULL, path, MAX_PATH);
-+    if (!length || length >= MAX_PATH || GetFileAttributesA("simulate-d3d12-failure.flag") != INVALID_FILE_ATTRIBUTES)
++    if (!length || length >= MAX_PATH)
 +        return FALSE;
 +    WCHAR *base = wcsrchr(path, L'\\');
 +    if (!base || (size_t)(base + 1 - path) + sizeof(name)/sizeof(*name) > MAX_PATH)
