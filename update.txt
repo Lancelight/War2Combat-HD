@@ -1,2 +1,2 @@
-1.0.17
-The hardware cursor now scales with the game window. At 2560 x 1440 the hand is 96 pixels wide, compared with 144 pixels at 4K. Automatic sizing is enabled by default. If you kept a custom plugin\HardwareCursor.ini, set Size=0 under [Cursor], save, and restart Combat. You can still adjust the pointer position with Offset.
+1.0.18
+The Combat 5.0 installer now accepts an existing custom War2Patch.mpq. It saves the original in Remaster backups before installing the remaster patch. Uninstall restores the original.

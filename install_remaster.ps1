@@ -57,9 +57,6 @@ try {
         if ($exists) {
             $installed = (Get-FileHash -LiteralPath $to).Hash
             if ($installed -eq $hash) { continue }
-            if ($version -eq '5.0' -and $name -eq 'War2Patch.mpq' -and $installed -notin @('453e98aa3fb3629458845399f4b7daeca6999630335ae740d8fe4d9418cdc94b','f2ddb0948276dbb983d865796416a828061319e54d0a5cb9621b0ed62a5866cd')) {
-                throw 'Your installation has a custom War2Patch.mpq. Choose a clean Combat installation to preserve that patch.'
-            }
         }
         $changes += [pscustomobject]@{ Name=$name; From=$from; To=$to; Exists=$exists; Hash=$hash; OriginalHash=$(if ($exists) { $installed }) }
     }
