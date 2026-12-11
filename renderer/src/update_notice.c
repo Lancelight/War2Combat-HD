@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 #include "update_notice.h"
+#include "update_dialog.h"
+#include <wchar.h>
 
 #ifndef UPDATE_FEED_URL
 #define UPDATE_FEED_URL L"https://github.com/Lancelight/War2Combat-HD/releases/latest/download/update.txt"
@@ -93,6 +95,61 @@ void update_notice_start(HWND owner) {
     if (thread) CloseHandle(thread);
 }
 
+static HANDLE download_process, download_ready;
+static INT_PTR CALLBACK update_dialog(HWND dialog, UINT message, WPARAM parameter, LPARAM unused) {
+    if (message == WM_INITDIALOG) {
+        SetDlgItemTextW(dialog, IDC_UPDATE_TEXT, notice);
+        return TRUE;
+    }
+    if (message == WM_COMMAND && LOWORD(parameter) == IDC_UPDATE_NOW && !download_process) {
+        WCHAR system[MAX_PATH], folder[MAX_PATH], event_name[80], command[MAX_PATH*3+256];
+        DWORD length = GetModuleFileNameW(NULL, folder, MAX_PATH);
+        WCHAR *slash = length && length < MAX_PATH ? wcsrchr(folder, L'\\') : NULL;
+        if (slash && GetSystemDirectoryW(system, MAX_PATH)) {
+            *slash = 0;
+            _snwprintf(event_name, ARRAYSIZE(event_name), L"Local\\War2Combat.Update.%lu", GetCurrentProcessId());
+            download_ready = CreateEventW(NULL, TRUE, FALSE, event_name);
+            _snwprintf(command, ARRAYSIZE(command), L"\"%ls\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"%ls\\Graphics\\update_remaster.ps1\" -GamePid %lu -Version %hs -InstalledVersion %hs", system, folder, GetCurrentProcessId(), latest, REMASTER_VERSION);
+            STARTUPINFOW si = {sizeof(si)};
+            PROCESS_INFORMATION pi;
+            if (download_ready && SetTimer(dialog, 1, 200, NULL) &&
+                CreateProcessW(NULL, command, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, folder, &si, &pi)) {
+                CloseHandle(pi.hThread);
+                download_process = pi.hProcess;
+                EnableWindow(GetDlgItem(dialog, IDC_UPDATE_NOW), FALSE);
+                EnableWindow(GetDlgItem(dialog, IDCANCEL), FALSE);
+                SetDlgItemTextW(dialog, IDC_UPDATE_TEXT, L"Downloading and checking the update. Combat will close when the download is ready and reopen after installation.");
+                return TRUE;
+            }
+            KillTimer(dialog, 1);
+            if (download_ready) CloseHandle(download_ready);
+            download_ready = NULL;
+        }
+        SetDlgItemTextW(dialog, IDC_UPDATE_TEXT, L"Could not start the updater. Choose Update now to retry or use the mod installer.");
+        return TRUE;
+    }
+    if (message == WM_TIMER && download_process) {
+        BOOL ready = WaitForSingleObject(download_ready, 0) == WAIT_OBJECT_0;
+        if (!ready && WaitForSingleObject(download_process, 0) != WAIT_OBJECT_0) return TRUE;
+        KillTimer(dialog, 1);
+        CloseHandle(download_ready);
+        CloseHandle(download_process);
+        download_ready = download_process = NULL;
+        if (ready) EndDialog(dialog, IDC_UPDATE_NOW);
+        else {
+            SetDlgItemTextW(dialog, IDC_UPDATE_TEXT, L"The update could not be downloaded or verified. Combat is still open. Choose Update now to retry or use the mod installer.");
+            EnableWindow(GetDlgItem(dialog, IDC_UPDATE_NOW), TRUE);
+            EnableWindow(GetDlgItem(dialog, IDCANCEL), TRUE);
+        }
+        return TRUE;
+    }
+    if (message == WM_CLOSE || (message == WM_COMMAND && LOWORD(parameter) == IDCANCEL)) {
+        if (!download_process) EndDialog(dialog, IDCANCEL);
+        return TRUE;
+    }
+    return FALSE;
+}
+
 /* Claim the version before showing it so another running copy or a restart
    cannot repeat the notice. Only a failed dialog creation releases the claim. */
 static void show_once(HWND owner) {
@@ -109,7 +166,11 @@ static void show_once(HWND owner) {
                 type != REG_SZ || size == 0 || seen[size-1] != 0) seen[0] = 0;
             if (newer(latest, seen) && RegSetValueExA(key, "LastNotifiedVersion", 0, REG_SZ,
                     (BYTE *)latest, (DWORD)strlen(latest)+1) == ERROR_SUCCESS) {
-                if (!MessageBoxW(owner, notice, L"War2Combat Remaster update available", MB_OK | MB_ICONINFORMATION))
+                HMODULE module = NULL;
+                GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)update_dialog, &module);
+                INT_PTR choice = DialogBoxParamW(module, MAKEINTRESOURCEW(IDD_UPDATE), owner, update_dialog, 0);
+                if (choice == IDC_UPDATE_NOW) PostMessageW(owner, WM_CLOSE, 0, 0);
+                if (choice == -1 || choice == IDC_UPDATE_NOW)
                     RegSetValueExA(key, "LastNotifiedVersion", 0, REG_SZ, (BYTE *)seen, (DWORD)strlen(seen)+1);
             }
             RegCloseKey(key);

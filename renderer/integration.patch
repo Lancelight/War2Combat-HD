@@ -1072,3 +1072,10 @@ index 230d050..eb437d9 100644
 +    if (graphics_menu_message(hWnd,uMsg))return 0;
      return CallWindowProcA(g_ddraw->wndproc, hWnd, uMsg, wParam, lParam);
  }
+diff --git a/ddraw.rc b/ddraw.rc
+--- a/ddraw.rc
++++ b/ddraw.rc
+@@ -1,2 +1,3 @@
++#include "src/update_dialog.h"
+ #define str(s) #s
+ #define ver_str(a,b,c,d) str(a) "." str(b) "." str(c) "." str(d)

@@ -32,6 +32,14 @@ try {
         Where-Object { $_.Path -and [IO.Path]::GetDirectoryName($_.Path) -eq $target }
     if ($running) { throw 'Close Combat and run this installer again.' }
 
+    $baseFile = Join-Path $PSScriptRoot 'Setup/patch-base.sha256'
+    if ([IO.File]::Exists($baseFile)) {
+        $baseHash = [IO.File]::ReadAllText($baseFile).Trim()
+        if ((Get-FileHash -LiteralPath (Join-Path $target 'ddraw.dll')).Hash -ne $baseHash) {
+            throw 'This patch requires the previous Remaster version. Use the full mod installer for this Combat folder.'
+        }
+    }
+
     $changes = @()
     Write-Host 'Checking the extracted files and your Combat installation...'
     foreach ($line in [IO.File]::ReadLines($manifest)) {

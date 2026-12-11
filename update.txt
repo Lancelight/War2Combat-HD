@@ -1,5 +1,4 @@
-1.0.20
-To update, close Warcraft II. Visit https://github.com/Lancelight/War2Combat-HD/releases/latest and download War2Combat-Remaster-Setup.exe. Run it, select your existing Combat folder (the one containing Warcraft II BNE.exe), then click Install. No ZIP extraction is needed.
+1.0.21
+Updating from 1.0.20? Close Combat, download War2Combat-Remaster-Update-from-1.0.20.exe from the release, and select your existing Combat folder. Your custom hotkeys are preserved. For an older installation, use War2Combat-Remaster-Setup.exe.
 
-Battle.net channel chat now redraws fully after you close a player profile or dismiss an error when joining a game that is full or unavailable.
-The mod installer preserves custom hotkeys in War2Patch.mpq when updating Combat 5.0. Use the mod installer to upgrade an existing game.
+Starting with this version, choose Update now in the update notice. Combat downloads and checks the update, closes, installs it in the current game folder, and reopens. No ZIP extraction is needed.

@@ -45,3 +45,12 @@ Build tools/merge_combat_menus.cpp with the StormLib v9.40 headers and Win32 imp
 ```sh
 i686-w64-mingw32-g++ -I"$STORM_HEADERS" -DUNICODE -D_UNICODE -municode -Os -s -static-libgcc -static-libstdc++ tools/merge_combat_menus.cpp "$STORM_WIN32/StormLib.lib" -lcrypt32 -o Setup/merge_combat_menus.exe
 ```
+
+## Build the small update download
+
+Include tools/update_remaster.ps1 at Game/Graphics/update_remaster.ps1 in the full mod payload and at Graphics/update_remaster.ps1 in the full game. Include its hash in game-files.sha256. Stage the patch from the previous release manifest and the fully prepared new mod payload. Compile the resulting directory with the same NSIS installer. Upload the patch beside the regular installer on the normal version tag. The filename contains the version the player is upgrading from. GitHub supplies the asset digest used by the in-game updater.
+
+```sh
+python3 tools/build_update_patch.py previous/game-files.sha256 full-mod patch
+makensis -DPAYLOAD="$PWD/patch" -DOUTPUT="$PWD/War2Combat-Remaster-Update-from-$previous_version.exe" tools/install_remaster.nsi
+```
