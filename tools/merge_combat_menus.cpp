@@ -41,43 +41,58 @@ static bool is_stock(const Record &record, const Menu &menu) {
     return strcmp(hex, menu.stock_sha256) == 0;
 }
 
-static bool merge(HANDLE patch, HANDLE data, HANDLE mod, const Menu &menu) {
+// Combat 5.0 historically installs the complete six-record release patch.
+static const char *const palettes[] = {
+    "art\\bgs\\forest\\forest.ppl", "art\\bgs\\iceland\\iceland.ppl",
+    "art\\bgs\\swamp\\swamp.ppl", "art\\bgs\\xswamp\\xswamp.ppl"
+};
+
+static bool merge(HANDLE patch, HANDLE data, HANDLE mod, const char *name, const Menu *stock_menu) {
     Record current, replacement;
+    if (!read_record(mod, name, replacement)) return false;
     HANDLE source = patch;
-    if (!SFileHasFile(patch, menu.name)) {
+    if (!SFileHasFile(patch, name)) {
         if (GetLastError() != ERROR_FILE_NOT_FOUND) return false;
-        source = data;
+        source = stock_menu ? data : NULL;
     }
-    if (!read_record(source, menu.name, current) || !read_record(mod, menu.name, replacement)) return false;
-    if (current.size == replacement.size && !memcmp(current.bytes, replacement.bytes, current.size)) return true;
-    if (!is_stock(current, menu)) {
-        fprintf(stderr, "Unrecognized existing menu: %s\n", menu.name);
-        return false;
+    if (source) {
+        bool read = read_record(source, name, current);
+        if (read && current.size == replacement.size && !memcmp(current.bytes, replacement.bytes, current.size)) return true;
+        if (stock_menu && (!read || !is_stock(current, *stock_menu))) {
+            fprintf(stderr, "Unrecognized existing menu: %s\n", name);
+            return false;
+        }
     }
     HANDLE file;
     // The original Combat Storm reader supports uncompressed menu records.
     DWORD flags = MPQ_FILE_REPLACEEXISTING;
-    if (!SFileCreateFile(patch, menu.name, 0, replacement.size, 0, flags, &file)) {
+    if (!SFileCreateFile(patch, name, 0, replacement.size, 0, flags, &file)) {
         if (GetLastError() != ERROR_DISK_FULL) return false;
         DWORD slots = SFileGetMaxFileCount(patch);
         if (!slots || !SFileSetMaxFileCount(patch, slots * 2) ||
-            !SFileCreateFile(patch, menu.name, 0, replacement.size, 0, flags, &file)) return false;
+            !SFileCreateFile(patch, name, 0, replacement.size, 0, flags, &file)) return false;
     }
     bool wrote = SFileWriteFile(file, replacement.bytes, replacement.size, 0);
     return SFileFinishFile(file) && wrote;
 }
 
 int wmain(int argc, wchar_t **argv) {
-    if (argc != 4) return 1;
+    bool combat5 = argc == 5 && wcscmp(argv[4], L"5.0") == 0;
+    if (argc != 4 && !combat5) return 1;
     HANDLE patch = NULL, data = NULL, mod = NULL;
     bool opened = SFileOpenArchive(argv[1], 0, 0, &patch);
     if (!opened && GetFileAttributesW(argv[1]) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND)
         opened = SFileCreateArchive(argv[1], MPQ_CREATE_ARCHIVE_V1, 8, &patch);
     bool ok = opened &&
-        SFileOpenArchive(argv[2], 0, MPQ_OPEN_READ_ONLY, &data) &&
+        (combat5 || SFileOpenArchive(argv[2], 0, MPQ_OPEN_READ_ONLY, &data)) &&
         SFileOpenArchive(argv[3], 0, MPQ_OPEN_READ_ONLY, &mod);
     for (const Menu &menu : menus) {
-        if (ok) ok = merge(patch, data, mod, menu);
+        if (ok) ok = merge(patch, data, mod, menu.name, combat5 ? NULL : &menu);
+    }
+    if (combat5) {
+        for (const char *name : palettes) {
+            if (ok) ok = merge(patch, NULL, mod, name, NULL);
+        }
     }
     if (!ok) fprintf(stderr, "Unable to prepare Combat menus (error %lu).\n", GetLastError());
     if (mod) SFileCloseArchive(mod);

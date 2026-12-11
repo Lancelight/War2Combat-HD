@@ -857,7 +857,7 @@ index db2dd5d..a74ef7f 100644
          return;
  
 diff --git a/src/winapi_hooks.c b/src/winapi_hooks.c
-index 7231cf9..1bb29a0 100644
+index 7231cf9..396a79c 100644
 --- a/src/winapi_hooks.c
 +++ b/src/winapi_hooks.c
 @@ -1,6 +1,7 @@
@@ -899,7 +899,7 @@ index 7231cf9..1bb29a0 100644
  }
  
  int WINAPI fake_GetSystemMetrics(int nIndex)
-@@ -581,21 +590,35 @@ HMODULE WINAPI fake_LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, DWORD dw
+@@ -581,21 +590,39 @@ HMODULE WINAPI fake_LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, DWORD dw
      return hmod;
  }
  
@@ -921,7 +921,11 @@ index 7231cf9..1bb29a0 100644
 +        {
 +            GetWindowThreadProcessId(dialog, &pid);
 +            if (pid == GetCurrentProcessId())
++            {
++                if (bnet_hd_active())
++                    bnet_hd_request_repaint();
 +                return;
++            }
 +        }
          {
              g_ddraw->bnet_active = FALSE;
@@ -941,7 +945,7 @@ index 7231cf9..1bb29a0 100644
              {
                  g_ddraw->bnet_pos.x = g_ddraw->bnet_pos.y = 0;
                  real_ClientToScreen(g_ddraw->hwnd, &g_ddraw->bnet_pos);
-@@ -619,6 +642,13 @@ BOOL WINAPI fake_DestroyWindow(HWND hWnd)
+@@ -619,6 +646,13 @@ BOOL WINAPI fake_DestroyWindow(HWND hWnd)
          }
      }
  
@@ -955,7 +959,7 @@ index 7231cf9..1bb29a0 100644
      return result;
  }
  
-@@ -636,31 +666,34 @@ HWND WINAPI fake_CreateWindowExA(
+@@ -636,31 +670,34 @@ HWND WINAPI fake_CreateWindowExA(
      {
          if (!g_ddraw->bnet_active)
          {
@@ -1008,7 +1012,7 @@ index 7231cf9..1bb29a0 100644
              g_ddraw->bnet_active = TRUE;
              mouse_unlock();
          }
-@@ -674,7 +707,7 @@ HWND WINAPI fake_CreateWindowExA(
+@@ -674,7 +711,7 @@ HWND WINAPI fake_CreateWindowExA(
          dwStyle |= WS_CLIPCHILDREN;
      }
  
@@ -1017,7 +1021,7 @@ index 7231cf9..1bb29a0 100644
          dwExStyle,
          lpClassName,
          lpWindowName,
-@@ -687,6 +720,11 @@ HWND WINAPI fake_CreateWindowExA(
+@@ -687,6 +724,11 @@ HWND WINAPI fake_CreateWindowExA(
          hMenu,
          hInstance,
          lpParam);

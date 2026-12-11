@@ -43,12 +43,14 @@ try {
         $to = Join-Path $target $name
         if ((Get-FileHash -LiteralPath $from).Hash -ne $hash) { throw "Extract the zip again. Integrity check failed for $name" }
         if ($version -eq '4.6' -and $name -eq 'Warcraft II BNE.ini') { continue }
-        if ($version -eq '4.6' -and $name -eq 'War2Patch.mpq') {
+        if ($name -eq 'War2Patch.mpq' -and ($version -eq '4.6' -or [IO.File]::Exists($to))) {
             $menuTemp = [IO.Path]::GetTempFileName()
             if ([IO.File]::Exists($to)) { [IO.File]::Copy($to, $menuTemp, $true) }
             else { [IO.File]::Delete($menuTemp) }
             $data = Join-Path $target 'War2Dat.mpq'
-            & (Join-Path $PSScriptRoot 'Setup/merge_combat_menus.exe') $menuTemp $data $from
+            $mergeArgs = @($menuTemp, $data, $from)
+            if ($version -eq '5.0') { $mergeArgs += $version }
+            & (Join-Path $PSScriptRoot 'Setup/merge_combat_menus.exe') @mergeArgs
             if ($LASTEXITCODE -ne 0) { throw 'Could not merge the remaster menus into this Combat patch.' }
             $from = $menuTemp
             $hash = (Get-FileHash -LiteralPath $from).Hash

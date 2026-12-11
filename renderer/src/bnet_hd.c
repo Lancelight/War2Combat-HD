@@ -71,6 +71,13 @@ BOOL bnet_hd_draw_gl(int width, int height)
     return ready;
 }
 static UINT_PTR timer;
+static HWND last_front_dialog;
+static LONG repaint_pending;
+
+void bnet_hd_request_repaint(void)
+{
+    InterlockedExchange(&repaint_pending, TRUE);
+}
 
 static HCURSOR hand;
 static HCURSOR saved_cursor;
@@ -94,6 +101,20 @@ BOOL bnet_hd_show_hand(void)
 static void CALLBACK present(HWND game, UINT message, UINT_PTR id, DWORD tick)
 {
     if (!view || timer != id || IsIconic(view)) return;
+    /* Cloaked Storm windows do not reliably receive an exposure repaint when
+     * a modal is hidden or destroyed. Repaint their source DCs before capture. */
+    HWND front = GetTopWindow(NULL);
+    while (front && !storm(front)) front = GetWindow(front, GW_HWNDNEXT);
+    BOOL repaint = InterlockedExchange(&repaint_pending, FALSE);
+    if (front != last_front_dialog || repaint) {
+        last_front_dialog = front;
+        for (HWND w = front; w; w = GetWindow(w, GW_HWNDNEXT)) {
+            if (storm(w))
+                RedrawWindow(w, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+        }
+        /* Let Storm dispatch WM_PAINT through its own message loop. */
+        return;
+    }
     PatBlt(canvas, 0, 0, 640, 480, BLACKNESS);
     HWND bottom = GetWindow(GetTopWindow(NULL), GW_HWNDLAST);
     for (HWND dialog = bottom; dialog; dialog = GetWindow(dialog, GW_HWNDPREV)) {
@@ -228,6 +249,8 @@ void bnet_hd_end(void)
 {
     if (timer) KillTimer(NULL, timer);
     timer = 0;
+    last_front_dialog = NULL;
+    InterlockedExchange(&repaint_pending, FALSE);
     view = NULL;
     if (hand) {
         if (GetCursor() == hand) real_SetCursor(saved_cursor);

@@ -1,3 +1,5 @@
-1.0.19
-Remastered graphics now try OpenGL first, then Direct3D 12 and Direct3D 9 if needed. The Direct3D 9 renderer draws HD terrain, units and the game interface.
-The Combat 5.0 installer now accepts an existing custom War2Patch.mpq. It saves the original in Remaster backups before installing the remaster patch. Uninstall restores the original.
+1.0.20
+To update, close Warcraft II. Visit https://github.com/Lancelight/War2Combat-HD/releases/latest and download War2Combat-Remaster-Setup.exe. Run it, select your existing Combat folder (the one containing Warcraft II BNE.exe), then click Install. No ZIP extraction is needed.
+
+Battle.net channel chat now redraws fully after you close a player profile or dismiss an error when joining a game that is full or unavailable.
+The mod installer preserves custom hotkeys in War2Patch.mpq when updating Combat 5.0. Use the mod installer to upgrade an existing game.
