@@ -10,6 +10,7 @@ ShowInstDetails show
 Section
     InitPluginsDir
     SetOutPath "$PLUGINSDIR"
+    !include "close_combat.nsh"
     File "update_remaster.ps1"
     nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\update_remaster.ps1" -GameFolder "$INSTDIR"'
     Pop $0

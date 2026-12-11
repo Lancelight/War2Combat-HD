@@ -13,6 +13,7 @@ SetCompressor zlib
 Section
     InitPluginsDir
     SetOutPath "$PLUGINSDIR"
+    !include "close_combat.nsh"
     File "${PAYLOAD}/install_remaster.ps1"
     File "${PAYLOAD}/game-files.sha256"
     File /r "${PAYLOAD}/Setup"
