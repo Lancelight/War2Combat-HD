@@ -1,5 +1,5 @@
 diff --git a/Makefile b/Makefile
-index 7889b8e..2d54aa0 100644
+index 7889b8e..8472180 100644
 --- a/Makefile
 +++ b/Makefile
 @@ -3,9 +3,9 @@
@@ -7,10 +7,10 @@ index 7889b8e..2d54aa0 100644
  LDFLAGS   = -Iinc -Wall -Wl,--enable-stdcall-fixup -s
  CFLAGS    = -std=c99
 -LIBS      = -lgdi32 -lwinmm -lpsapi -ldbghelp -lole32
-+LIBS      = -lwininet -ladvapi32 -ld3d11 -ldcomp -ldwmapi -lgdi32 -lwinmm -lpsapi -ldbghelp -lole32
++LIBS      = -ld3dcompiler_47 -lwininet -ladvapi32 -ld3d11 -ldcomp -ldwmapi -lgdi32 -lwinmm -lpsapi -ldbghelp -lole32
  
 -FILES = src/IDirect3D/IDirect3D.c \
-+FILES = src/cursor_offset.c src/update_notice.c lobby_visual.o src/bnet_hd.c src/sprite_modes.c src/graphics_menu.c src/world.c src/output.c src/human_sidebar_and_footmen.c src/IDirect3D/IDirect3D.c \
++FILES = src/d3d_footman.c src/cursor_offset.c src/update_notice.c lobby_visual.o src/bnet_hd.c src/sprite_modes.c src/graphics_menu.c src/world.c src/output.c src/human_sidebar_and_footmen.c src/IDirect3D/IDirect3D.c \
          src/IDirect3D/IDirect3D2.c \
          src/IDirect3D/IDirect3D3.c \
          src/IDirect3D/IDirect3D7.c \
@@ -64,7 +64,7 @@ index f23fef6..76d25f3 100644
  typedef BOOL(__stdcall* SETPROCESSDPIAWAREPROC)();
  typedef BOOL(__stdcall* SETPROCESSDPIAWARENESSCONTEXTPROC)(DPI_AWARENESS_CONTEXT);
 diff --git a/src/config.c b/src/config.c
-index 2112bcc..7cf7f0d 100644
+index 2112bcc..9f81ea0 100644
 --- a/src/config.c
 +++ b/src/config.c
 @@ -112,6 +112,16 @@ void cfg_load()
@@ -84,6 +84,30 @@ index 2112bcc..7cf7f0d 100644
      if (cfg_get_bool("singlecpu", TRUE))
      {
          SetProcessAffinityMask(GetCurrentProcess(), 1);
+@@ -149,14 +159,18 @@ void cfg_load()
+     }
+     else if (tolower(tmp[0]) == 'o') /* opengl */
+     {
+-        if (oglu_load_dll())
+-        {
++        BOOL simulate_failure = GetFileAttributesA("simulate-opengl-failure.flag") != INVALID_FILE_ATTRIBUTES;
++        if (!simulate_failure && oglu_load_dll())
+             g_ddraw->renderer = ogl_render_main;
+-        }
+         else
+         {
+-            g_ddraw->show_driver_warning = TRUE;
+-            g_ddraw->renderer = gdi_render_main;
++            FILE *log = fopen("fallback-test.log", "a");
++            if (log)
++            {
++                fprintf(log, "OpenGL load failure (%s). Trying Direct3D 9.\n", simulate_failure ? "simulated" : "actual");
++                fclose(log);
++            }
++            g_ddraw->renderer = d3d9_render_main;
+         }
+     }
+     else /* auto */
 diff --git a/src/dd.c b/src/dd.c
 index a7d7149..ad4d491 100644
 --- a/src/dd.c
@@ -135,7 +159,7 @@ index a7d7149..ad4d491 100644
          {
              cfg_save();
 diff --git a/src/ddsurface.c b/src/ddsurface.c
-index 8a8ceef..0269ad7 100644
+index 8a8ceef..6d1bb56 100644
 --- a/src/ddsurface.c
 +++ b/src/ddsurface.c
 @@ -4,6 +4,8 @@
@@ -211,6 +235,100 @@ index a6fb2a5..49dbb5c 100644
                      }
                  }
              }
+diff --git a/src/render_d3d9.c b/src/render_d3d9.c
+index 9e93450..5afb502 100644
+--- a/src/render_d3d9.c
++++ b/src/render_d3d9.c
+@@ -9,6 +9,10 @@
+ #include "utils.h"
+ #include "wndproc.h"
+ #include "debug.h"
++#include "d3d_footman.h"
++#include "unit_draws.h"
++void graphics_menu_init(void);
++BOOL graphics_menu_update(void);
+ 
+ 
+ static BOOL d3d9_create_resouces();
+@@ -336,6 +340,17 @@ DWORD WINAPI d3d9_render_main(void)
+ 
+     fpsl_init();
+ 
++    BOOL demo = g_ddraw->bpp == 8 && GetFileAttributesA("simulate-opengl-failure.flag") != INVALID_FILE_ATTRIBUTES &&
++                GetFileAttributesA("Graphics/Classic.selected") == INVALID_FILE_ATTRIBUTES;
++    if (demo) {
++        demo = d3d_footman_init(g_d3d9.device);
++        if (demo) graphics_menu_init();
++    }
++    LARGE_INTEGER frequency,begin,last;
++    QueryPerformanceFrequency(&frequency);
++    last.QuadPart=0;
++    unsigned samples=0;
++    double total=0,work=0;
+     BOOL needs_update = FALSE;
+ 
+     DWORD timeout = g_ddraw->render.minfps > 0 ? g_ddraw->render.minfps_tick_len : 200;
+@@ -350,6 +365,7 @@ DWORD WINAPI d3d9_render_main(void)
+         static int tex_index = 0, pal_index = 0;
+ 
+         fpsl_frame_start();
++        QueryPerformanceCounter(&begin);
+ 
+         EnterCriticalSection(&g_ddraw->cs);
+ 
+@@ -448,6 +464,7 @@ DWORD WINAPI d3d9_render_main(void)
+ 
+         IDirect3DDevice9_BeginScene(g_d3d9.device);
+         IDirect3DDevice9_DrawPrimitive(g_d3d9.device, D3DPT_TRIANGLESTRIP, 0, 2);
++        if (demo && graphics_menu_update() && !needs_update && !g_ddraw->bnet_active) d3d_footman_present(g_d3d9.device,g_ddraw->width,g_ddraw->height);
+         IDirect3DDevice9_EndScene(g_d3d9.device);
+ 
+         if (g_ddraw->bnet_active)
+@@ -460,16 +477,44 @@ DWORD WINAPI d3d9_render_main(void)
+             DWORD_PTR result;
+             SendMessageTimeout(g_ddraw->hwnd, WM_D3D9DEVICELOST, 0, 0, 0, 1000, &result);
+         }
++        else
++        {
++            static BOOL recorded = FALSE;
++            if (!recorded)
++            {
++                FILE *log = fopen("fallback-test.log", "a");
++                if (log)
++                {
++                    fputs("Direct3D 9 presented a frame successfully.\n", log);
++                    fclose(log);
++                    recorded = TRUE;
++                }
++            }
++        }
+ 
+ #if _DEBUG
+         dbg_draw_frame_info_end();
+ #endif
+ 
++        if (samples<600) {
++            LARGE_INTEGER now;
++            QueryPerformanceCounter(&now);
++            if (last.QuadPart && now.QuadPart-last.QuadPart<frequency.QuadPart) {
++                total+=(double)(now.QuadPart-last.QuadPart)/frequency.QuadPart;
++                work+=(double)(now.QuadPart-begin.QuadPart)/frequency.QuadPart;
++                if (++samples==600) {
++                    FILE *f=fopen("fallback-test.log","a");
++                    if(f){fprintf(f,"600 frame sample: %.1f FPS, %.2f ms/frame, %.2f ms inside renderer.\n",samples/total,1000*total/samples,1000*work/samples);fclose(f);}
++                }
++            }
++            last=now;
++        }
+         fpsl_frame_end();
+     }
+ 
+     if (g_ddraw->vhack)
+         InterlockedExchange(&g_ddraw->upscale_hack_active, FALSE);
+ 
++    if (demo) d3d_footman_close();
+     return 0;
+ }
 diff --git a/src/render_ogl.c b/src/render_ogl.c
 index 87c6b1e..6557f84 100644
 --- a/src/render_ogl.c
@@ -688,7 +806,7 @@ index 7231cf9..1bb29a0 100644
  
  HRESULT WINAPI fake_CoCreateInstance(REFCLSID rclsid, LPUNKNOWN pUnkOuter, DWORD dwClsContext, REFIID riid, LPVOID* ppv)
 diff --git a/src/wndproc.c b/src/wndproc.c
-index 230d050..6f2d21b 100644
+index 230d050..eb437d9 100644
 --- a/src/wndproc.c
 +++ b/src/wndproc.c
 @@ -5,6 +5,8 @@
@@ -700,7 +818,7 @@ index 230d050..6f2d21b 100644
  #include "render_d3d9.h"
  #include "config.h"
  #include "screenshot.h"
-@@ -14,6 +15,8 @@
+@@ -14,6 +16,8 @@
  #include "debug.h"
  
  
@@ -709,7 +827,7 @@ index 230d050..6f2d21b 100644
  LRESULT CALLBACK fake_WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
  {
      /*
-@@ -75,6 +78,8 @@ LRESULT CALLBACK fake_WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
+@@ -75,6 +79,8 @@ LRESULT CALLBACK fake_WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
      }
      case WM_SETCURSOR:
      {

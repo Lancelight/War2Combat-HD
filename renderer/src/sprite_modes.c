@@ -24,6 +24,36 @@ static BYTE *storage;
 static SpritePair pairs[512];
 static unsigned pair_count;
 static volatile LONG use_remastered;
+static volatile LONG d3d_test_active;
+static SpritePair *footman_pair;
+enum { FootmanFrames=60, FootmanSide=72, BlankRowBytes=FootmanSide*2+1 };
+static BYTE transparent_footman[6+8*FootmanFrames+BlankRowBytes*FootmanFrames];
+
+void sprite_d3d_test_mode(BOOL active){
+    InterlockedExchange(&d3d_test_active,active);
+}
+
+/* Let Combat run its normal visibility and clipping code with transparent rows.
+   The original dimensions and frame origins preserve its draw result. */
+static WORD word_at(const BYTE *p);
+static BOOL prepare_transparent_footman(SpritePair *pair){
+    const BYTE *src=pair->remastered;
+    if(word_at(src)!=FootmanFrames)return FALSE;
+    unsigned header=6+8*FootmanFrames;
+    memcpy(transparent_footman,src,header);
+    for(unsigned i=0;i<FootmanFrames;i++){
+        BYTE *entry=transparent_footman+6+8*i;
+        unsigned w=entry[2],h=entry[3];
+        if(!w || !h || w>FootmanSide || h>FootmanSide)return FALSE;
+        DWORD offset=header+i*BlankRowBytes;
+        memcpy(entry+4,&offset,4);
+        BYTE *rows=transparent_footman+offset;
+        WORD skip=h*2;
+        for(unsigned y=0;y<h;y++)memcpy(rows+2*y,&skip,2);
+        rows[skip]=128+w;
+    }
+    return TRUE;
+}
 
 static WORD word_at(const BYTE *p){WORD v;memcpy(&v,p,2);return v;}
 static DWORD dword_at(const BYTE *p){DWORD v;memcpy(&v,p,4);return v;}
@@ -61,7 +91,9 @@ static SpritePair *selected_pair(const BYTE *grp){
     unsigned slot=((uintptr_t)grp>>4)%128;
     if((in_unit_pass || in_building_pass) && pass_pairs[slot].grp==grp)return pass_pairs[slot].pair;
     SpritePair *result=NULL;
-    for(unsigned i=0;i<pair_count;i++){
+    if(d3d_test_active){
+        if(footman_pair && same_grp(grp,footman_pair))result=footman_pair;
+    }else for(unsigned i=0;i<pair_count;i++){
         if(same_grp(grp,&pairs[i])){result=&pairs[i];break;}
     }
     if(in_unit_pass || in_building_pass){pass_pairs[slot].grp=grp;pass_pairs[slot].pair=result;}
@@ -755,7 +787,10 @@ static int __cdecl draw_sprite(int a,void *unit,const BYTE *grp,int frame){
     if(in_unit_pass && pair && pair->body_id && u && combat_state[0xbf17d]==1){
         if(u[39]==2 && (u[43]==2 || u[43]==105 || u[43]==106))
             pair=worker_pairs[worker_cargo(u[117])];
-        int drawn=combat_draw(a,unit,pair->remastered,frame);
+        BOOL replace=d3d_test_active && pair==footman_pair && writing.valid &&
+                     writing.count<UNIT_DRAW_LIMIT && (unsigned)(BYTE)frame<FootmanFrames &&
+                     team_from_ramp(combat_base[0x94590])>=0;
+        int drawn=combat_draw(a,unit,replace?transparent_footman:pair->remastered,frame);
         if(drawn&255){
             record_body(&writing,pair,u,(BYTE)frame);
             record_charms(&writing,u);
@@ -864,6 +899,8 @@ static int load_native_bodies(void){
         for(unsigned i=0;i<count;i++){
             SpritePair *pair=bodies[i].pair;
             if(!pair)continue;
+            if(!strcmp(bodies[i].path,"art/unit/human/grunt.grp") && prepare_transparent_footman(pair))
+                footman_pair=pair;
             pair->body_id=i+1;
             const char *leaf=strrchr(bodies[i].path,'/');
             if(!leaf)continue;
@@ -1005,7 +1042,7 @@ void sprite_modes_install(void){
         if(marker>0 && marker<256)black_minimap_color=marker;
         char option[2]={0};
         capture_terrain=GetEnvironmentVariableA("WAR2_NATIVE_SPRITE_TEST",option,sizeof(option))==1 && option[0]=='1';
-        capture_gameplay=gameplay_renderer_requested(capture_terrain);
+        capture_gameplay=!d3d_test_active && gameplay_renderer_requested(capture_terrain);
         if(capture_gameplay){
             BYTE *effect_call=game+0x21f52;
             DWORD prior;
