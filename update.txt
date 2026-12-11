@@ -1,4 +1,4 @@
 1.0.21
-Updating from 1.0.20? Close Combat, download War2Combat-Remaster-Update-from-1.0.20.exe from the release, and select your existing Combat folder. Your custom hotkeys are preserved. For an older installation, use War2Combat-Remaster-Setup.exe.
+Close Warcraft II. Download Update.exe from https://github.com/Lancelight/War2Combat-HD/releases/latest and run it. Select your existing Combat folder and click Install. It automatically chooses the download for your installed version and preserves custom hotkeys.
 
-Starting with this version, choose Update now in the update notice. Combat downloads and checks the update, closes, installs it in the current game folder, and reopens. No ZIP extraction is needed.
+Starting with this version, choose Update now in the game notice for future updates. Combat checks the download, closes, installs the update, and reopens.

@@ -54,3 +54,5 @@ Include tools/update_remaster.ps1 at Game/Graphics/update_remaster.ps1 in the fu
 python3 tools/build_update_patch.py previous/game-files.sha256 full-mod patch
 makensis -DPAYLOAD="$PWD/patch" -DOUTPUT="$PWD/War2Combat-Remaster-Update-from-$previous_version.exe" tools/install_remaster.nsi
 ```
+
+Build the standalone updater with `makensis -DOUTPUT="$PWD/Update.exe" tools/update_remaster.nsi`. Attach Update.exe to every normal release along with the full setup. Give each incremental EXE the GitHub asset label `base-sha256:<previous ddraw.dll SHA256>`. The updater reads the latest published release and uses the matching patch when available. Keep the stable public link at releases/latest/download/Update.exe.
