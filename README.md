@@ -16,7 +16,7 @@ Observer mode keeps your current look until you choose one while observing. Afte
 
 ### Get 2.0.1
 
-**Existing 2.0 beta users** can download [Update.exe](https://github.com/Lancelight/War2Combat-HD/releases/download/v2.0.1/Update.exe), close the game and select the beta folder. Beta 1 needs this first manual update. The updater selects a smaller patch when the installed renderer matches. Starting with 2.0.1 the beta can offer future updates outside matches.
+**Existing 2.0 beta users** can download [Update2.exe](https://github.com/Lancelight/War2Combat-HD/releases/download/v2.0.1/Update2.exe). Close Warcraft II and run the updater beside `Warcraft II BNE.exe` to use that beta folder automatically. If you run it from Downloads, select your beta folder. Beta 1 needs this first manual update. The updater selects a smaller patch when the installed renderer matches. Starting with 2.0.1 the beta can offer future updates outside matches.
 
 **New players** can choose one download.
 

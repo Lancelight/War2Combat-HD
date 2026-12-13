@@ -38,7 +38,7 @@ Use a separate writable Combat test installation with the release assets install
 
 ## Package a release
 
-Set REMASTER_VERSION in renderer/src/update_notice.h to the release version. Put the same numeric version on the first line of update.txt and the player facing changes on subsequent lines. Upload update.txt as an asset of the latest GitHub release so older installations can display it.
+Set REMASTER_VERSION in renderer/src/update_notice.h to the release version. Put the same numeric version on the first line of update.txt and the player facing changes on subsequent lines. Attach update.txt to the matching 2.x prerelease. Publish the tag and assets before advancing beta/2.0, which supplies the beta feed.
 
 Build the English 5.0 configurator on Windows with the following command. Include its output in the Game payload, its hash in the manifest, and the same executable in the full English game.
 
@@ -61,4 +61,4 @@ python3 tools/build_update_patch.py previous/game-files.sha256 full-mod patch
 makensis -DPAYLOAD="$PWD/patch" -DOUTPUT="$PWD/War2Combat-Remaster-Update-from-$previous_version.exe" tools/install_remaster.nsi
 ```
 
-Build the standalone updater with `makensis -DOUTPUT="$PWD/Update.exe" tools/update_remaster.nsi`. Attach Update.exe to every normal release along with the full setup. Give each incremental EXE the GitHub asset label `base-sha256:<previous ddraw.dll SHA256>`. The updater reads the latest published release and uses the matching patch when available. Keep the stable public link at releases/latest/download/Update.exe.
+Build the standalone beta updater with `makensis -DOUTPUT="$PWD/Update2.exe" tools/update_remaster.nsi`. Attach Update2.exe to the 2.x prerelease alongside setup and include it in SHA256SUMS.txt. Give each incremental EXE the GitHub asset label `base-sha256:<previous ddraw.dll SHA256>`. Keep the beta release marked as a prerelease. Update the beta release, full game and Update2.exe links in the main README to the published tag. The stable 1.x channel keeps its existing Update.exe and releases/latest links.
