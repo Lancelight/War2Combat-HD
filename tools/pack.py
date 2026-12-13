@@ -15,6 +15,46 @@ BIOMES = [('forest','forest','Forest','f'),('winter','iceland','Ice','s'),('swam
 SURFACE_SHIPS = {'battlshp', 'destroy', 'transp', 'tanker', 'tankero'}
 RESAMPLE=Image.Resampling.LANCZOS
 
+def periodic_water_channel(name, size):
+    with Image.open(Path(__file__).with_name(name)) as source:
+        pixels = np.asarray(source.convert('L').resize(size, RESAMPLE), dtype=float)
+    # Periodic plus smooth decomposition. Remove the smooth component caused
+    # by opposite edges disagreeing, preserving painted detail at the join.
+    width, height = size
+    boundary = np.zeros_like(pixels)
+    boundary[0] = pixels[-1] - pixels[0]
+    boundary[-1] = -boundary[0]
+    horizontal_jump = pixels[:, -1] - pixels[:, 0]
+    boundary[:, 0] += horizontal_jump
+    boundary[:, -1] -= horizontal_jump
+    eigenvalues = (2 * np.cos(2 * np.pi * np.fft.rfftfreq(width))[None, :]
+                   + 2 * np.cos(2 * np.pi * np.fft.fftfreq(height))[:, None] - 4)
+    eigenvalues[0, 0] = 1
+    correction = np.fft.irfft2(np.fft.rfft2(boundary) / eigenvalues, s=pixels.shape, axes=(0, 1))
+    return Image.fromarray(np.clip(np.rint(pixels - correction), 0, 255).astype('uint8'))
+
+
+def pack_water_pattern(source, destination):
+    with Image.open(source) as original:
+        pattern = original.convert('RGBA')
+    red = periodic_water_channel('wave-crests.png', pattern.size)
+    blue = periodic_water_channel('ocean-surface.png', pattern.size)
+    Image.merge('RGBA', (red, pattern.getchannel('G'), blue, pattern.getchannel('A'))).save(destination)
+
+
+def forest_shore_distance(art, wet):
+    from scipy.ndimage import distance_transform_edt
+
+    rgb = np.asarray(art.convert('RGB'), dtype=np.int16)
+    water = (np.asarray(wet) > 4) & (rgb[..., 2] - rgb[..., :2].max(axis=2) > 8)
+    # The neighbouring tile is resolved from the live map in the shader.
+    # Seed distance only from actual dry pixels inside this tile.
+    if water.all():
+        return Image.new('L', art.size, 236)
+    distance = distance_transform_edt(water) / SCALE
+    return Image.fromarray(np.rint(4 + np.minimum(distance, 32) * 7.25).astype('uint8'))
+
+
 def grp_frames(path):
     data=path.read_bytes()
     n,width,height=struct.unpack_from('<3H',data)
@@ -187,7 +227,7 @@ def main():
     native_dir=out/'native'
     palettes=[(a.classic/f'art/bgs/{b}/{b}.ppl').read_bytes() for _,b,_,_ in BIOMES]
     common_lut=make_lut(palettes[0],[i for i in range(32,200) if all(p[i*3:i*3+3]==palettes[0][i*3:i*3+3] for p in palettes)])
-    shutil.copyfile(a.art/'hd/bgs/waterMasks.png',out/'waterMasks.png')
+    pack_water_pattern(a.art/'hd/bgs/waterMasks.png', out/'waterMasks.png')
     written=set()
     def atlas_path(rel):return a.art.parent/rel
     for group in ['common']+[b[0] for b in BIOMES]:
@@ -206,6 +246,8 @@ def main():
                     name=f'{legacy}_{i}';size=(32*SCALE,)*2
                     art=tile_art.canvas(name,size,'RGBA')
                     wet=water.canvas(name+'_water',size,'L')
+                    if era == 'forest':
+                        art.putalpha(forest_shore_distance(art, wet))
                     zero=Image.new('L',size)
                     pos=pages.put(art,Image.merge('RGB',(zero,wet,zero)))
                     write_record(f,1,name,native,[pos]);counts[group+'/tiles']+=1

@@ -22,6 +22,9 @@ try {
         $ready = [Threading.EventWaitHandle]::OpenExisting("Local\War2Combat.Update.$GamePid")
     }
     if (![IO.File]::Exists((Join-Path $folder 'Warcraft II BNE.exe'))) { throw 'Select the Combat folder containing Warcraft II BNE.exe.' }
+    if (Test-Path -LiteralPath (Join-Path $folder 'Graphics/Beta.txt')) {
+        throw 'Use the separate beta release download to update this folder.'
+    }
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $repo = 'Lancelight/War2Combat-HD'
     $endpoint = if ($manual) { 'latest' } else { "tags/v$Version" }

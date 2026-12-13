@@ -2,6 +2,8 @@
 #include <windows.h>
 #include <stdio.h>
 #include "opengl_utils.h"
+#include "dd.h"
+#include "hook.h"
 
 static GLuint target, color, paused_target, paused_color;
 static GLint wide, high;
@@ -44,9 +46,12 @@ void output_init(void)
     get_integer = (PFNGLGETINTEGERVPROC)GetProcAddress(g_oglu_hmodule, "glGetIntegerv");
     blit=(PFNGLBLITFRAMEBUFFERPROC)xwglGetProcAddress("glBlitFramebuffer");
     if(!blit || !glGenFramebuffers) return;
-    high=GetPrivateProfileIntA("Comparison","OutputHeight",1080,".\\ddraw.ini");
-    high=high==2160?2160:1080;
-    wide=high==2160?3840:1920;
+    MONITORINFO monitor = { .cbSize = sizeof(monitor) };
+    if (!GetMonitorInfo(MonitorFromWindow(g_ddraw->hwnd, MONITOR_DEFAULTTONEAREST), &monitor))
+        return;
+    /* Storm's native bitmap also uses the lower 640 by 480 pixels of this target. */
+    wide = max(640, monitor.rcMonitor.right - monitor.rcMonitor.left);
+    high = max(480, monitor.rcMonitor.bottom - monitor.rcMonitor.top);
     glActiveTexture(GL_TEXTURE0);
     glGenTextures(1,&color);
     glBindTexture(GL_TEXTURE_2D,color);
@@ -103,7 +108,20 @@ BOOL output_paused_background(BOOL capture)
 void output_end(int x,int y,int w,int h)
 {
     if(!target)return;
+    RECT client;
+    BOOL have_client = real_GetClientRect(g_ddraw->hwnd, &client) && client.right > 0 && client.bottom > 0;
+    if (have_client &&
+        (client.right != g_ddraw->render.width || client.bottom != g_ddraw->render.height)) {
+        RECT viewport = dd_output_viewport(client.right, client.bottom);
+        x = viewport.left;
+        y = viewport.top;
+        w = viewport.right - x;
+        h = viewport.bottom - y;
+    }
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER,0);
+    /* Storm can fill both back buffers before an aspect fitted game frame. */
+    if (have_client && (w < client.right || h < client.bottom))
+        glClear(GL_COLOR_BUFFER_BIT);
     blit(0,0,wide,high,x,y,x+w,y+h,GL_COLOR_BUFFER_BIT,GL_LINEAR);
     glBindFramebuffer(GL_FRAMEBUFFER,0);
     glViewport(x,y,w,h);

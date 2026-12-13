@@ -3,10 +3,13 @@ $ErrorActionPreference = 'Stop'
 
 try {
     if (!$GameFolder) {
-        $GameFolder = Read-Host 'Combat folder (press Enter for C:\War2Combat)'
-        if (!$GameFolder) { $GameFolder = 'C:\War2Combat' }
+        $GameFolder = Read-Host 'Combat folder (press Enter for C:\War2Combat-Beta)'
+        if (!$GameFolder) { $GameFolder = 'C:\War2Combat-Beta' }
     }
     $target = (Get-Item -LiteralPath ($GameFolder.Trim().Trim('"'))).FullName
+    if (!(Test-Path -LiteralPath (Join-Path $target 'Graphics/Beta.txt') -PathType Leaf)) {
+        throw 'Choose the folder containing your 2.0 beta.'
+    }
     $first = $false
     $sessionLock = [Threading.Mutex]::new($false, 'Local\War2Combat-HD-Setup', [ref]$first)
     if (!$first) { throw 'Another Remaster setup is running. Wait for it to finish and try again.' }

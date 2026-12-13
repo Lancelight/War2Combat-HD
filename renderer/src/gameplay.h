@@ -144,12 +144,16 @@ static void gameplay_frame_strip(int orc,const char *part,int dx,int dy,unsigned
     free(pixels);
 }
 
-static void gameplay_index_art(int era){
+static void gameplay_index_font(void){
     memset(gameplay_glyph,-1,sizeof(gameplay_glyph));
     for(int i=0;i<hud_glyph_count;i++){
         int code=hud_glyphs[i].v+hud_glyphs[i].u/16;
         if(code>=0 && code<96)gameplay_glyph[code]=i;
     }
+}
+
+static void gameplay_index_art(int era){
+    gameplay_index_font();
     glActiveTexture(GL_TEXTURE0+12);glBindTexture(GL_TEXTURE_2D,scene.textures[6]);
     for(int orc=0;orc<2;orc++){
         gameplay_frame_strip(orc,"btm",0,160+16*orc,scene.w-192,16);
@@ -323,9 +327,42 @@ static void gameplay_draw_status(void){
 
 }
 
+#include "winter_grove.h"
+#include "winter_field.h"
+
+static void gameplay_draw_body(const UnitDraw *d,int winter){
+    int id=unit_frame[d->body][d->frame];
+    if(id<0)return;
+    Frame *r=&scene.frame[id];
+    /* Extended winter farm cycles use the same pause aware clock as roof drips. */
+    DWORD tick=winter && r->group==2 && (r->poses==8 || r->poses==48) ?
+        grove.clock/124 : GetTickCount()/140;
+    Placement p=r->placements[tick%r->poses];
+    int slot=page_slot(r->group,p.page);
+    if(slot<0)return;
+    if(d->target_color){
+        glUniform1i(direct_scene.pass,14);
+        glUniform4f(direct_scene.atlas,d->target_color,0,0,0);
+        glUniform4f(direct_scene.rect,d->center_x-(d->target_width+1)/2,
+                    d->center_y-(d->target_height+1)/2,d->target_width,d->target_height);
+        glDrawElements(GL_TRIANGLES,6,GL_UNSIGNED_SHORT,0);
+        glUniform1i(direct_scene.pass,4);
+    }
+    int x=d->x-(d->flipped?(int)r->w-r->crop_x:r->crop_x);
+    int y=d->y-r->crop_y;
+    glUniform4f(direct_scene.rect,x,y,r->w,r->h);
+    glUniform4f(direct_scene.atlas,p.x,p.y,slot+1,d->team+(d->flipped?8:0)+(r->surface_ship?64:0));
+    glDrawElements(GL_TRIANGLES,6,GL_UNSIGNED_SHORT,0);
+}
+
+int world_continuous_winter(void){
+    return scene.era==1 && gameplay.catalog_ready && grove.enabled && grove.breeze_page && !scene.grayscale;
+}
+
 /* This pass consumes camera and sprite commands only. The two small texture
    rectangles hold atlas coordinates and the packed native visibility masks. */
 void world_draw_gameplay(void){
+    static Snowfield field;
     const TerrainView *view=&units.terrain;
     if(!units.valid || !view->cols || view->cols>(unsigned)(scene.w-192)/32 ||
        !view->rows || view->rows>(unsigned)(scene.h-32)/32 || view->era>=4){
@@ -333,7 +370,7 @@ void world_draw_gameplay(void){
         return;
     }
     int era=(int)view->era;
-    if(era!=scene.era){
+    if(catalog_changed(era)){
         free_records(scene.common_count);
         scene.era=-1;
         if(!load_group(era+1)){glClear(GL_COLOR_BUFFER_BIT);return;}
@@ -341,8 +378,15 @@ void world_draw_gameplay(void){
     }else if(commands_indexed!=units.valid)index_records();
     if(!gameplay.catalog_ready){
         gameplay_index_art(era);gameplay.catalog_ready=1;gameplay.previous_map.side=0;gameplay.terrain_rows=0;
+        grove_reset();
+        field.unavailable=0;
     }
     scene.generation++;
+    blast_count=0;
+    collect_coastal_effects();
+    upload_ship_effects();
+    int winter=grove_prepare(view);
+    int snow=winter && field_prepare(&field);
     int layout_changed=gameplay.terrain_cols!=view->cols || gameplay.terrain_rows!=view->rows;
     int tiles_changed=layout_changed;
     for(unsigned i=0;i<view->rows*view->cols;i++){
@@ -351,9 +395,11 @@ void world_draw_gameplay(void){
         unsigned coverage=(fog&31)|((dark&31)<<5);
         int id=(view->ids[i]&2047)-16;
         uint32_t value=0;
-        if(id>=0 && id<scene.tile_count){
+        if(snow && (field_ground(id) || field_bank(&field,id))){
+            value=field_cell(&field,view,i)|(coverage<<16);
+        }else if(id>=0 && id<scene.tile_count){
             Frame *r=&scene.frame[scene.tile[id]];
-            Placement p=r->placements[0];
+            Placement p=r->placements[winter?field_pose(id,r):0];
             int slot=page_slot(r->group,p.page);
             /* Tile origins are multiples of 32 in a 256 pixel atlas page. */
             if(slot>=0)value=(p.x/32)|((p.y/32)<<3)|((slot+1)<<8)|(coverage<<16);
@@ -375,29 +421,14 @@ void world_draw_gameplay(void){
     glUniform1i(direct_scene.pass,3);
     glDrawElements(GL_TRIANGLES,6,GL_UNSIGNED_SHORT,0);
     glEnable(GL_BLEND);gameplay.blend(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+    if(snow)field_understory(&field,view);
+    if(winter)grove_draw(view);
+    if(snow)field_weather(&field,view);
     gameplay_draw_selection_boxes(&units.hud);
     glUniform1i(direct_scene.pass,4);
     for(int i=0;units.valid && i<units.count;i++){
-        const UnitDraw *d=&units.draws[i];
-        int id=unit_frame[d->body][d->frame];
-        if(id<0)continue;
-        Frame *r=&scene.frame[id];
-        Placement p=r->placements[(GetTickCount()/140)%r->poses];
-        int slot=page_slot(r->group,p.page);
-        if(slot<0)continue;
-        if(d->target_color){
-            glUniform1i(direct_scene.pass,14);
-            glUniform4f(direct_scene.atlas,d->target_color,0,0,0);
-            glUniform4f(direct_scene.rect,d->center_x-(d->target_width+1)/2,
-                        d->center_y-(d->target_height+1)/2,d->target_width,d->target_height);
-            glDrawElements(GL_TRIANGLES,6,GL_UNSIGNED_SHORT,0);
-            glUniform1i(direct_scene.pass,4);
-        }
-        int x=d->x-(d->flipped?(int)r->w-r->crop_x:r->crop_x);
-        int y=d->y-r->crop_y;
-        glUniform4f(direct_scene.rect,x,y,r->w,r->h);
-        glUniform4f(direct_scene.atlas,p.x,p.y,slot+1,d->team+(d->flipped?8:0)+(r->surface_ship?64:0));
-        glDrawElements(GL_TRIANGLES,6,GL_UNSIGNED_SHORT,0);
+        if(winter && grove_order.next[i])continue;
+        gameplay_draw_body(&units.draws[i],winter);
     }
     const GameplayHud *hud=&units.hud;
     if(hud->placement.cols){
@@ -436,5 +467,26 @@ void world_draw_gameplay(void){
     gameplay.disable(GL_BLEND);
     glUniform1i(direct_scene.pass,0);
     glActiveTexture(GL_TEXTURE0);
-    if(!scene.reported){log_event("Gameplay drew camera and sprite commands without a screen image");scene.reported=1;}
+    if(!scene.reported){
+        char info[128];
+        snprintf(info,sizeof(info),"Gameplay drew camera and sprite commands without a screen image (%s, %u tiles per side)",
+                 folders[era+1],(unsigned)units.minimap.side);
+        log_event(info);
+        scene.reported=1;
+    }
+}
+
+/* Use the same faction button and font as the HUD. Stay outside Combat's
+   native 256 by 288 panel so none of its controls lose their hit areas. */
+void world_winter_button(int menu){
+    if(!graphics_winter_panel(menu && scene.ready && gameplay.enabled &&
+        scene.era==1 && sprite_match_modal() && scene.h>=340))return;
+    if(!gameplay.catalog_ready)gameplay_index_font();
+    glEnable(GL_BLEND);
+    gameplay.blend(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+    RECT box=graphics_winter_rect(scene.w,scene.h);
+    gameplay_button(box.left,box.top,box.right-box.left,box.bottom-box.top,units.hud.orc,
+                    graphics_original_winter()?"Winter (W)   Original":"Winter (W)   Enhanced");
+    gameplay.disable(GL_BLEND);
+    glUniform1i(direct_scene.pass,0);
 }

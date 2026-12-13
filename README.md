@@ -1,32 +1,31 @@
-# War2Combat Remaster
+# War2Combat Remaster 2.0 Beta 1
 
-This graphics mod adds Classic and Remastered modes to the Game Menu in Warcraft II Combat. By default the game uses the current Windows desktop resolution. The release caps rendering at 200 FPS with `maxfps=200` and `vsync=false`.
+[Download Beta 1](https://github.com/Lancelight/War2Combat-HD/releases/tag/v2.0.0-beta.1)
 
-To update any supported existing Combat installation, close the game, run [Update.exe](https://github.com/Lancelight/War2Combat-HD/releases/latest/download/Update.exe), select your game folder, and click Install. It downloads the latest Remaster and preserves custom hotkeys. The full game ZIP is for a new folder.
+## Enhanced Winter
 
-## Download and play the full game
+**War2Combat Remaster 2.0 Beta 1 is an optional preview.** The [stable 1.x release](https://github.com/Lancelight/War2Combat-HD/releases/latest) stays on its own update channel. Keep your beta in a separate folder and download future betas from GitHub.
 
-1. Download the [full English game with the remaster mod](https://github.com/Lancelight/War2Combat-HD/releases/latest/download/War2Combat-Remaster-Full-English.zip).
-2. Right click the ZIP, choose **Extract All**, and select a new writable folder on any drive, such as `D:\Games\War2 Remaster`.
-3. Open the extracted folder and double click **Warcraft II BNE.exe**. The game and the remaster mod are ready to play.
+### Play the beta
 
-## Add the remaster mod to an existing game
+1. For a fresh game, download **War2Combat-2.0-Beta1-Full-English.zip**. Extract it to a new writable folder and run **Warcraft II BNE.exe** inside the beta folder.
+2. For an existing setup, use **War2Combat-2.0-Beta1-Setup.exe** on a separate copy of unmodified English Combat 4.6 or 5.0. The **Mod.zip** contains the same payload with installation and removal scripts. Choose just one download.
+3. Start any map that uses the winter tileset. Open **Menu**, select **Remastered**, then press **W** or click the tileset button to compare Enhanced and Original. The game remembers your choice. Classic remains a separate option.
 
-The same installer detects English **Combat 4.6** (the plugins or GOG executable) and **Combat 5.0** (the widescreen executable). It keeps your game executable. The optional original CD executable from the 4.6 installer requires the original media and is unsupported.
+### What to look for
 
-1. Close Warcraft II and download [War2Combat-Remaster-Setup.exe](https://github.com/Lancelight/War2Combat-HD/releases/latest/download/War2Combat-Remaster-Setup.exe).
-2. Run the installer, select the existing Combat folder containing **Warcraft II BNE.exe**, and click **Install**.
-3. When setup finishes, launch the game from that same folder. Your custom hotkeys in War2Patch.mpq stay active.
+* Snow covered firs sway in the wind. Watch which trees react to a single, double or triple chop. Trees hidden by fog stay still.
+* Branches overlap workers and buildings according to their position. Flying units stay above the canopy.
+* Waves blend into the ice along the shore. Ships cast reflections on the enhanced water.
+* Both factions have moving flags and melting icicles. Look for sheep in the human pens and a cooking fire at the orc farms.
 
-The [mod installer ZIP](https://github.com/Lancelight/War2Combat-HD/releases/latest/download/War2Combat-Remaster-Mod.zip) is also available. Extract it into a separate folder and run **install_remaster.bat**. To uninstall a setup made with either installer, run **uninstall_remaster.bat** from the extracted mod installer ZIP.
+Please [report beta issues](https://github.com/Lancelight/War2Combat-HD/issues) with your map name, display resolution, graphics card and a screenshot or replay if available.
 
-Fresh installations start in Remastered mode. During a match, open **Menu** to switch between **Classic** and **Remastered**. When a newer release is available, the game shows its version and changes once per Windows user. The check runs in the background and waits until you are outside a match to show the notice. You can play offline.
-
-![Remastered orc settlement on a winter map, with peons between the fortress and pig farms](screenshots/orc-base.webp)
-
-![Human expedition beside a snowbound forest and coastline in Remastered mode](screenshots/human-expedition.webp)
+For the manual mod package, extract the ZIP and run **install_remaster.bat**. Choose a separate Combat copy. Setup preserves custom hotkeys in War2Patch.mpq. The original CD executable is unsupported.
 
 ## Change the display resolution
+
+In the English Combat 5.0 configurator, **Game view (visible map area)** controls how much battlefield you see. The default is 832 × 480. **Display mode (game and lobby)** controls how both appear on your desktop. For example, you can use the same 832 × 480 game view on a 2560 × 1440 or 3840 × 2160 desktop. Choose **Windowed (game and lobby)** to play in a window.
 
 The default follows the primary Windows display each time the game starts. This applies to menus, Battle.net and matches. The renderer preserves the game’s aspect ratio.
 

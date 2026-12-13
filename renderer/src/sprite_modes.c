@@ -572,6 +572,7 @@ void sprite_units_snapshot(UnitBatch *dest){
     dest->hud.command_status=published_command_status;
     dest->valid=published.valid;
     dest->count=published.count;
+    dest->camera_x=published.camera_x;dest->camera_y=published.camera_y;
     memcpy(dest->draws,published.draws,dest->count*sizeof(UnitDraw));
     LeaveCriticalSection(&batch_lock);
 }
@@ -598,6 +599,8 @@ static void snapshot_placement(GameplayHud *hud){
 
 static void publish_units(void){
     EnterCriticalSection(&batch_lock);
+    published.camera_x=dword_at(combat_state+0xad5e8);
+    published.camera_y=dword_at(combat_state+0xad5ec);
     if(capture_terrain && writing.valid){
         snapshot_terrain(&published.terrain);
     }else published.terrain.cols=published.terrain.rows=0;
@@ -711,6 +714,7 @@ static void record_body(UnitBatch *batch,const SpritePair *pair,const BYTE *unit
           -(int)dword_at(combat_state+0xad5ec)+word_at(combat_base+0x96e76);
     batch->draws[batch->count++]=(UnitDraw){pair->body_id-1,frame,x+(flipped?-dx:dx),
         center_y-(short)word_at(combat_state+0xbf17e)-word_at(pair->remastered+4)/2+rect[1],flipped,team,x,center_y,unit};
+    if(pair->body_id<=BODY_TYPES)batch->draws[batch->count-1].hp=word_at(unit+34);
 }
 
 int sprite_effect_frame(const char *record,unsigned effect,int *frame){

@@ -55,6 +55,7 @@ static struct {
     unsigned char palettes[4][768];
     GLint time_uniform,water_tileset_uniform,gray_uniform,dialog_uniform;
     Byte *dialog_screen;
+    int original_winter;
     int dialog_id,dialog_x,dialog_y,dialog_w,dialog_h,dialog_cached,animated_poses;
     DWORD pose_tick;
     int grayscale;
@@ -121,7 +122,7 @@ static void free_records(int first){
 }
 static int load_records(int group,const char *file){
     char path[96],magic[8];int start=scene.count;
-    snprintf(path,sizeof(path),"WorldHD/%s/%s",folders[group],file);
+    snprintf(path,sizeof(path),"WorldHD/%s/%s%s",folders[group],group==2 && scene.original_winter?"original/":"",file);
     FILE *f=fopen(path,"rb");
     if(!f)return 0;
     if(fread(magic,8,1,f)!=1)goto invalid;
@@ -154,7 +155,13 @@ static int load_records(int group,const char *file){
 invalid:
     fclose(f);free_records(start);log_event("Invalid HD frame catalog");return 0;
 }
+/* Both catalogs address the same immutable atlas pages. A live selection
+   changes the placement tables only, keeping the GPU page cache valid. */
+static int catalog_changed(int era){
+    return era!=scene.era || (era==1 && scene.original_winter!=graphics_original_winter());
+}
 static int load_group(int group){
+    if(group==2)scene.original_winter=graphics_original_winter();
     if(!load_records(group,"records.bin"))return 0;
     load_records(group,"sprite-modes.bin");
     return 1;
@@ -458,10 +465,22 @@ static void sample_frame(void){
         perf.start=t;perf.frames=perf.updates=0;perf.worst=perf.update_ticks=0;
     }
 }
+static int blast_xy[32][2],blast_count;
+static int page_slot(int group,int page);
+#include "coastal_effects.h"
+static void upload_ship_effects(void){
+        if(box_loc>=0){
+            glUniform1i(ship_count_loc,ship_count);
+            glUniform4fv(box_loc,ship_count,&ship_boxes[0][0]);
+            glUniform4fv(atlas_loc,ship_count,&ship_atlas[0][0]);
+            glUniform1fv(phase_loc,ship_count,ship_phase);
+        }
+}
 void world_close(void){
     memset(&gameplay,0,sizeof(gameplay));
     free(direct_scene.previous_screen);
     memset(&direct_scene,0,sizeof(direct_scene));
+    memset(fleet,0,sizeof(fleet));ship_count=0;
     units.valid=commands_indexed=0;
     gpu_match_close();
     if(perf.log)fclose(perf.log);
@@ -479,6 +498,10 @@ void world_init(GLuint program,int width,int height){
     int ok=fread(scene.palettes,sizeof(scene.palettes),1,pal)==1;fclose(pal);
     if(!ok || !load_group(0))return;
     scene.w=width;scene.h=height;scene.era=-1;scene.common_count=scene.count;
+    box_loc=glGetUniformLocation(program,"ShipBox[0]");
+    atlas_loc=glGetUniformLocation(program,"ShipAtlas[0]");
+    phase_loc=glGetUniformLocation(program,"ShipPhase[0]");
+    ship_count_loc=glGetUniformLocation(program,"ShipCount");
     GLint unit_map_size=glGetUniformLocation(program,"UnitMapSize");
     unit_table_rows=unit_map_size<0?0:(UNIT_DRAW_LIMIT*2+width-1)/width;
     scene.shroud=calloc((size_t)width*height,1);
@@ -874,6 +897,10 @@ static int paint_frame(const Link *link,const Byte *screen,int pitch,int left,in
     if(r->poses>1)scene.animated_poses=1;
     Placement p=r->placements[scene.pose_tick%r->poses];
     int slot=page_slot(r->group,p.page);if(slot<0)return 0;
+    if(box_loc>=0 && blast_count<32 && (strstr(r->name,"/boom.grp:") || strstr(r->name,"/bldgdth.grp:"))){
+        blast_xy[blast_count][0]=left+r->w/2;
+        blast_xy[blast_count++][1]=top+r->h/2;
+    }
     uint32_t owner=0;
     int base_flags=team+(link->flipped?8:0)+(r->whirlwind?16:0)+((r->roof_overlay || r->surface_ship)?64:0);
     if(direct && unit_table_rows){
@@ -1114,7 +1141,10 @@ void world_update(const Byte *screen,int pitch,const int *palette){
     LARGE_INTEGER begin;
     if(perf.log)QueryPerformanceCounter(&begin);
     int era=detect_era(palette);
-    if(era!=scene.era && era>=0){
+    if(era>=0 && catalog_changed(era)){
+        gameplay.catalog_ready=0;
+        direct_scene.previous.valid=0;
+        matcher.era=-1;
         scene.dialog_cached=0;
         free_records(scene.common_count);
         if(!load_group(era+1)){scene.era=-1;return;}
@@ -1162,6 +1192,7 @@ void world_update(const Byte *screen,int pitch,const int *palette){
     }
     scene.dialog_cached=scene.dialog_w!=0;
     scene.pose_tick=tick;scene.animated_poses=0;
+    blast_count=0;
     scene.generation++;
     size_t bytes=(size_t)scene.w*scene.h*4;
     memset(scene.display_charms,0,bytes);
@@ -1333,6 +1364,7 @@ void world_update(const Byte *screen,int pitch,const int *palette){
     }else if(era>=0){
         preserve_shroud(screen,pitch);
     }
+    collect_coastal_effects();
     if(tiles && sprites && (!scene.reported || (portraits && scene.reported==1))){
         char info[128];snprintf(info,sizeof(info),"%s: %d terrain tiles, %d sprites, %d portraits (%s)",folders[era+1],tiles,sprites,portraits,direct_scene.active?(units.terrain.visibility_valid?"Combat tiles and visibility":"Combat tile IDs"):"framebuffer lookup");
         log_event(info);scene.reported=portraits?2:1;
@@ -1360,6 +1392,7 @@ void world_present(void){
         glUniform4f(scene.dialog_uniform,scene.dialog_x,scene.dialog_y,scene.dialog_w,scene.dialog_h);
         glUniform1i(scene.water_tileset_uniform,scene.era);
         glUniform1f(scene.time_uniform,(GetTickCount()%60000)/1000.0f);
+        upload_ship_effects();
         glUniform1i(scene.gray_uniform,scene.grayscale);
     }
 }

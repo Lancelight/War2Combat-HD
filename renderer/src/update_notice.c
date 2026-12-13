@@ -88,6 +88,8 @@ static DWORD WINAPI fetch_update(void *parameter) {
 }
 
 void update_notice_start(HWND owner) {
+    /* Beta builds are distributed separately from the stable update feed. */
+    if (REMASTER_PRERELEASE) return;
     if (!owner || InterlockedExchange(&started, TRUE)) return;
     ready_message = RegisterWindowMessageW(L"War2Combat.Remaster.UpdateReady");
     if (!ready_message) return;

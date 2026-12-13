@@ -66,7 +66,12 @@ BOOL bnet_hd_draw_gl(int width, int height)
     EnterCriticalSection(&g_ddraw->cs);
     BOOL ready = use_game_output && presented && (d3d9_scene_active() || output_supports_lobby());
     if (ready && d3d9_scene_active()) d3d9_scene_lobby(previous, width, height);
-    else if (ready) output_lobby(previous, width, height);
+    else if (ready) {
+        /* OpenGL and Mesa D3D12 present into the current window drawable. */
+        RECT client;
+        ready = real_GetClientRect(g_ddraw->hwnd, &client) && client.right > 0 && client.bottom > 0;
+        if (ready) output_lobby(previous, client.right, client.bottom);
+    }
     LeaveCriticalSection(&g_ddraw->cs);
     return ready;
 }
@@ -166,7 +171,7 @@ BOOL bnet_hd_active(void) { return view != NULL; }
 BOOL bnet_hd_begin(HWND game)
 {
     RECT viewport;
-    if (!real_GetClientRect(game,&viewport) || viewport.right<1280 || viewport.bottom<720) return FALSE;
+    if (!real_GetClientRect(game,&viewport) || viewport.right <= 0 || viewport.bottom <= 0) return FALSE;
     use_game_output = d3d9_scene_active() || output_supports_lobby();
     if (!use_game_output && !lobby_visual_begin(game,viewport.right,viewport.bottom)) return FALSE;
     canvas = CreateCompatibleDC(NULL);

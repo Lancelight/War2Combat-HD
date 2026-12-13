@@ -13,5 +13,10 @@ int world_overlay_dialog(void);
 void world_draw_direct(int remastered);
 int world_select_gameplay(const int *palette);
 void world_draw_gameplay(void);
+int world_continuous_winter(void);
 void world_present(void);
+void world_winter_button(int menu);
+RECT graphics_winter_rect(int width,int height);
+BOOL graphics_original_winter(void);
+BOOL graphics_winter_panel(BOOL available);
 #endif

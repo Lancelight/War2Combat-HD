@@ -73,6 +73,7 @@ uniform COMPAT_PRECISION vec2 InputSize;
 uniform sampler2D Texture;
 COMPAT_VARYING vec4 TEX0;
 
+
 uniform sampler2D WorldLand, WorldUnits, WorldArt, WorldMasks, OrcSidebar;
 uniform int WorldReady, DirectPass;
 uniform vec4 DirectRect, DirectAtlas;
@@ -128,16 +129,105 @@ vec4 shipWake(float mask,vec2 screenPos){
     if(WaterTileset==3)color=vec3(.42,.44,.32);
     return vec4(color,.3*coverage*smoothstep(.5,1.,crest));
 }
-vec4 worldLayer(vec4 entry,vec2 within) {
+vec3 forestWater(vec2 pos){
+    vec2 map=pos+GameplayMinimap.yz*32.;
+    // Broad water faces, a second wind ripple and breaking tips travel at
+    // different speeds. Each sample wraps continuously at the 60 second clock.
+    vec2 wind=map*vec2(-1.,1.);
+    float t=WorldTime/60.;
+    float drift=COMPAT_TEXTURE(WakePattern,wind/384.+vec2(t,0)).b;
+    vec2 swellUV=wind/193.+vec2(-t,2.*t)+vec2(.08,-.12)*drift;
+    vec4 swell=COMPAT_TEXTURE(WakePattern,swellUV);
+    float fine=COMPAT_TEXTURE(WakePattern,wind/81.+vec2(2.*t,3.*t)+swell.b*.10).b;
+    // Share the map anchored ocean motion. Winter has colder reflected
+    // sky, deep blue troughs and whiter crests against the ice shelves.
+    bool polar=WaterTileset==1;
+    vec3 water=polar?vec3(.012,.095,.196):vec3(.006,.054,.061);
+    water*=.64+1.25*swell.b+.35*fine;
+    water+=(polar?vec3(.125,.265,.37):vec3(.17,.23,.21))*smoothstep(.28,.71,swell.b+.17*fine);
+    float tips=smoothstep(.10,.73,swell.r)*(.24+.76*smoothstep(.08,.42,drift+fine*.35));
+    water+=(polar?vec3(.74,.85,.91):vec3(.75,.80,.65))*tips;
+
+    return water;
+}
+
+uniform int ShipCount;
+uniform vec4 ShipBox[12], ShipAtlas[12];
+uniform float ShipPhase[12];
+vec3 shipWater(vec3 sea,vec2 pos){
+#ifndef D3D9_SHADER
+    for(int i=0;i<12;i++){
+        if(i>=ShipCount)break;
+        vec4 box=ShipBox[i], meta=ShipAtlas[i];
+        vec2 p=(pos-box.xy)/box.zw;
+        float t=ShipPhase[i];
+        if(t<=0.){
+            p.y=(p.y-.86)/.44;
+            if(p.y<0. || p.y>1.)continue;
+            p.x+=(sin(pos.y*.78+WorldTime*4.)+sin(pos.y*1.61-WorldTime*2.)*.4)*.028;
+            p.y=1.-p.y;
+        }else{
+            p-=vec2(.5,.5+.23*t);
+            float a=t*.36;
+            p=mat2(cos(a),-sin(a),sin(a),cos(a))*p/(1.-.35*t)+.5;
+            p.x+=.026*t*sin(pos.y*.65+WorldTime*3.);
+        }
+        if(any(lessThan(p,vec2(0.))) || any(greaterThanEqual(p,vec2(1.))))continue;
+        if(meta.a>=8.)p.x=1.-p.x;
+        vec2 uv=worldUV(vec4(meta.xy,meta.z,0.),p*box.zw);
+        vec4 ink=COMPAT_TEXTURE(WorldArt,uv);
+        float mask=COMPAT_TEXTURE(WorldMasks,uv).r;
+        ink.rgb=mix(ink.rgb,ownerColor(mod(meta.a,8.),mask),smoothstep(.025,.18,mask));
+        if(t<=0.)sea=mix(sea,ink.rgb*vec3(.54,.65,.70),ink.a*.44*p.y);
+        else{
+            float submerged=smoothstep(.98-1.3*t,1.13-1.3*t,p.y+.2*(p.x-.5));
+            sea=mix(sea,ink.rgb*mix(vec3(1.),vec3(.10,.30,.34),submerged),ink.a*(1.-.5*submerged)*(1.-t*t));
+        }
+    }
+
+#endif
+    return sea;
+}
+
+vec4 worldLayer(vec4 entry,vec2 within,bool terrain) {
     float flags=mod(entry.a,16.0);
     vec2 uv=worldUV(entry,within);
     if(flags>=8.0)within.x=1.0-within.x;
+    // Clamp the mask at each terrain sample as well as the colour.
+    // Otherwise bilinear filtering picks up water in the next atlas cell.
+    if(terrain && WaterTileset==1)uv+=(clamp(within,vec2(.101),vec2(.899))-within)/2048.;
     vec2 masks=COMPAT_TEXTURE(WorldMasks,uv).rg;
     // Keep water movement within the current native texel and its page.
     vec2 ripple=vec2(sin(WorldTime*2.5+entry.g*.45),cos(WorldTime*2.0+entry.r*.47));
     vec2 warped=clamp(within+ripple*.32*masks.g,vec2(.101),vec2(.899));
     vec2 sampleUV=uv+(warped-within)/2048.0;
+    if(terrain && WaterTileset==1)sampleUV=uv;
     vec4 art=COMPAT_TEXTURE(WorldArt,sampleUV);
+    // Coastal masks also cover dry banks. Restrict the pass to blue water ink.
+    float waterInk=art.b-max(art.r,art.g);
+    if(terrain && art.a<.952){
+        // The packed forest alpha marks the coast. Use it only for coverage
+        // at the land edge; every fully wet pixel uses the same ocean material.
+        // Winter stores open water coverage, excluding frost and moving foam.
+        float wet=WaterTileset==1?smoothstep(.02,.92,art.a):smoothstep(4./255.,9./255.,art.a);
+        if(wet>0.)art.rgb=mix(art.rgb,shipWater(forestWater(TEX0.xy*TextureSize),TEX0.xy*TextureSize),wet);
+        art.a=1.;
+    }else if(terrain && masks.g>0.0 && waterInk>.035){
+        // Terrain slots and tiles start on a 32 texel grid. This phase joins
+        // across tile edges and stays with the map as the camera moves.
+        vec2 waveUV=(entry.rg+within)/32.0+vec2(-1.0,1.0)*(WorldTime/10.0);
+        float crest=smoothstep(.045,.67,COMPAT_TEXTURE(WakePattern,waveUV).r);
+        float light=dot(art.rgb,vec3(.2126,.7152,.0722));
+        vec3 water=vec3(.008,.024,.032)+light*vec3(.22,.66,.72);
+        water+=vec3(.20,.29,.28)*crest;
+        // Preserve bright ice and painted shore foam at the waterline.
+        // The original Iceland mask includes the entire ice shelf at
+        // partial intensity. Only the high end denotes liquid water.
+        float liquid=WaterTileset==1?smoothstep(.66,.94,masks.g):smoothstep(.02,.085,masks.g);
+        float wet=liquid*smoothstep(.035,.11,waterInk)
+                 *(1.0-smoothstep(.34,.75,light));
+        art.rgb=mix(art.rgb,shipWater(water,TEX0.xy*TextureSize),wet);
+    }
     art.rgb=mix(art.rgb,ownerColor(mod(flags,8.0),masks.r),smoothstep(.025,.18,masks.r));
     return art;
 }
@@ -145,7 +235,7 @@ vec4 worldLayer(vec4 entry,vec2 within) {
 uniform sampler2D HudFont, WorldCharms;
 vec3 drawCharm(vec4 charm,vec2 pos,vec3 background){
     if(charm.b<.5)return background;
-    vec4 art=worldLayer(charm,fract(pos));
+    vec4 art=worldLayer(charm,fract(pos),false);
     return mix(background,art.rgb,art.a);
 }
 uniform sampler2D HumanSidebar;
@@ -234,7 +324,7 @@ void drawScene(out vec4 pixel)
         vec3 ground=COMPAT_TEXTURE(Texture,TEX0.xy).rgb;
         if(WorldReady!=0){
             vec4 land=floor(COMPAT_TEXTURE(WorldLand,(floor(pos)+.5)/InputSize)*255.0+.5);
-            if(land.b>0.0)ground=worldLayer(land,fract(pos)).rgb;
+            if(land.b>0.0)ground=worldLayer(land,fract(pos),true).rgb;
         }
         vec3 composite=mix(ground,rgb,art.a);
         if(WorldReady!=0){
@@ -260,7 +350,7 @@ void drawScene(out vec4 pixel)
             bool fire=mod(floor(charm.a/64.0),2.0)>0.5;
             // The native framebuffer already contains the opaque classic funnel here.
             bool whirlwindInk=mod(floor(charm.a/16.0),4.0)>2.5;
-            if(land.b>0.0 && (!fire || whirlwindInk || unit.b>0.0 || land.a<128.0))back=worldLayer(land,fract(pos)).rgb;
+            if(land.b>0.0 && (!fire || whirlwindInk || unit.b>0.0 || land.a<128.0))back=worldLayer(land,fract(pos),true).rgb;
             if(unit.b>0.0){
                 vec2 uv=worldUV(unit,fract(pos));
                 float wake=mod(floor(unit.a/64.0),2.0)>.5?COMPAT_TEXTURE(WorldMasks,uv).b:0.0;
@@ -268,7 +358,7 @@ void drawScene(out vec4 pixel)
                     vec4 foam=shipWake(wake,pos);
                     back=mix(back,foam.rgb,foam.a);
                 }
-                vec4 front=worldLayer(unit,fract(pos));
+                vec4 front=worldLayer(unit,fract(pos),false);
                 back=mix(back,front.rgb,front.a);
             }
             pixel=vec4(drawCharm(charm,pos,back),1.0);
@@ -407,7 +497,7 @@ void main(){
             }
             local-=2.;
         }
-        FragColor=worldLayer(vec4(DirectAtlas.xy+floor(local),DirectAtlas.zw),fract(local));
+        FragColor=worldLayer(vec4(DirectAtlas.xy+floor(local),DirectAtlas.zw),fract(local),false);
         return;
     }
     if(DirectPass==5){
@@ -467,13 +557,33 @@ void main(){
         vec4 art;
         if(DirectPass==3){
             vec2 origin=32.*vec2(mod(cell.r,8.),floor(cell.r/8.));
-            art=worldLayer(vec4(origin+local,cell.g,0.),fract(pt));
+            art=worldLayer(vec4(origin+local,cell.g,0.),fract(pt),true);
             art.a=1.;
+        }else if(DirectAtlas.w<0.){
+            // Follow the crown between Blender poses before blending needles.
+            // The root and its shadow stay fixed. Sample within each cell.
+            float wind=-1.-DirectAtlas.w;
+            float f=fract(wind);
+            vec2 base=DirectAtlas.xy;
+            vec2 nextPose=base.x>=192.?vec2(0.,base.y+64.):base+vec2(48.,0.);
+            // Bend from the root. Use the continuous phase across all four
+            // poses so the crown keeps moving when the atlas cell changes.
+            float height=clamp((45.-TEX0.y)/39.,0.,1.);
+            float bend=height*height;
+            vec2 localFir=TEX0.xy+vec2(2.85,.22)*(wind-1.5)*bend;
+            vec2 delta=vec2(-.86,-.11)*bend;
+            vec2 limit=vec2(47.88,63.88);
+            vec2 posA=clamp(localFir-delta*f,vec2(.12),limit);
+            vec2 posB=clamp(localFir+delta*(1.-f),vec2(.12),limit);
+            vec4 firA=COMPAT_TEXTURE(WorldArt,worldUV(vec4(base,DirectAtlas.z,0.),posA));
+            vec4 firB=COMPAT_TEXTURE(WorldArt,worldUV(vec4(nextPose,DirectAtlas.z,0.),posB));
+            art.a=mix(firA.a,firB.a,f);
+            art.rgb=mix(firA.rgb*firA.a,firB.rgb*firB.a,f)/max(.00001,art.a);
         }else{
             vec2 uv=floor(TEX0.xy);
             if(mod(DirectAtlas.a,16.)>=8.)uv.x=DirectRect.z-1.-uv.x;
             vec4 entry=vec4(DirectAtlas.xy+uv,DirectAtlas.zw);
-            art=worldLayer(entry,fract(TEX0.xy));
+            art=worldLayer(entry,fract(TEX0.xy),false);
             if(DirectAtlas.a>=64.){
                 vec2 atlasUV=worldUV(entry,fract(TEX0.xy));
                 float mask=COMPAT_TEXTURE(WorldMasks,atlasUV).b;
@@ -500,8 +610,8 @@ void main(){
         if(land.b<1. || mod(floor(owner.a/64.),2.)>.5 || COMPAT_TEXTURE(WorldCharms,address).b>0.)discard;
         vec2 local=floor(TEX0.xy);
         if(DirectAtlas.a>=8.)local.x=DirectRect.z-1.-local.x;
-        vec4 art=worldLayer(vec4(DirectAtlas.xy+local,DirectAtlas.zw),fract(TEX0.xy));
-        vec3 rgb=mix(worldLayer(land,fract(pt)).rgb,art.rgb,art.a);
+        vec4 art=worldLayer(vec4(DirectAtlas.xy+local,DirectAtlas.zw),fract(TEX0.xy),false);
+        vec3 rgb=mix(worldLayer(land,fract(pt),true).rgb,art.rgb,art.a);
         if(mod(floor(land.a/16.),2.)>.5)rgb*=.5;
         if(PausedGrayscale!=0)rgb=vec3(dot(rgb,vec3(.30,.59,.11)));
         FragColor=vec4(rgb,1.);

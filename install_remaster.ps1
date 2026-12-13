@@ -9,10 +9,13 @@ try {
         throw 'Extract the entire playable release zip first, then run install_remaster.bat from the extracted folder.'
     }
     if (!$GameFolder) {
-        $GameFolder = Read-Host 'Combat folder (press Enter for C:\War2Combat)'
-        if (!$GameFolder) { $GameFolder = 'C:\War2Combat' }
+        $GameFolder = Read-Host 'Separate Combat copy for the beta (press Enter for C:\War2Combat-Beta)'
+        if (!$GameFolder) { $GameFolder = 'C:\War2Combat-Beta' }
     }
     $target = (Get-Item -LiteralPath ($GameFolder.Trim().Trim('"'))).FullName
+    if ((Test-Path -LiteralPath (Join-Path $target 'WorldHD/live-switch')) -and !(Test-Path -LiteralPath (Join-Path $target 'Graphics/Beta.txt'))) {
+        throw 'This folder already contains Remaster. Choose a separate Combat copy for the beta.'
+    }
     $first = $false
     $sessionLock = [Threading.Mutex]::new($false, 'Local\War2Combat-HD-Setup', [ref]$first)
     if (!$first) { throw 'Another Remaster setup is running. Wait for it to finish and try again.' }
@@ -51,6 +54,14 @@ try {
         $to = Join-Path $target $name
         if ((Get-FileHash -LiteralPath $from).Hash -ne $hash) { throw "Extract the zip again. Integrity check failed for $name" }
         if ($version -eq '4.6' -and $name -eq 'Warcraft II BNE.ini') { continue }
+        if ($name -eq 'Warcraft II Config.exe') {
+            if ($version -ne '5.0' -or ![IO.File]::Exists($to)) { continue }
+            $configHash = (Get-FileHash -LiteralPath $to).Hash
+            if ($configHash -ne '6a4ca918212298c1b54ef3681ddb52f392e86d82d80385de64af2831a70e326b' -and $configHash -ne $hash) {
+                Write-Host 'Keeping the installed custom Combat configurator.'
+                continue
+            }
+        }
         if ($name -eq 'War2Patch.mpq' -and ($version -eq '4.6' -or [IO.File]::Exists($to))) {
             $menuTemp = [IO.Path]::GetTempFileName()
             if ([IO.File]::Exists($to)) { [IO.File]::Copy($to, $menuTemp, $true) }

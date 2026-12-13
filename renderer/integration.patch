@@ -30,6 +30,15 @@ index 7889b8e..6810f23 100644
 +
 +lobby_visual.o: src/lobby_visual.cpp
 +	$(CXX) -O2 -fno-exceptions -fno-rtti -c $< -o $@
+diff --git a/ddraw.rc b/ddraw.rc
+index 6d17f10..01dc4fc 100644
+--- a/ddraw.rc
++++ b/ddraw.rc
+@@ -1,3 +1,4 @@
++#include "src/update_dialog.h"
+ #define str(s) #s
+ #define ver_str(a,b,c,d) str(a) "." str(b) "." str(c) "." str(d)
+ 
 diff --git a/inc/config.h b/inc/config.h
 index f70523c..125b8b7 100644
 --- a/inc/config.h
@@ -42,6 +51,18 @@ index f70523c..125b8b7 100644
  
  } CNCDDRAWCONFIG;
  
+diff --git a/inc/dd.h b/inc/dd.h
+index 4afc477..fafab5c 100644
+--- a/inc/dd.h
++++ b/inc/dd.h
+@@ -12,6 +12,7 @@ ULONG dd_AddRef();
+ ULONG dd_Release();
+ HRESULT dd_EnumDisplayModes(DWORD dwFlags, LPDDSURFACEDESC lpDDSurfaceDesc, LPVOID lpContext, LPDDENUMMODESCALLBACK lpEnumModesCallback);
+ HRESULT dd_WaitForVerticalBlank(DWORD dwFlags, HANDLE hEvent);
++RECT dd_output_viewport(int width, int height);
+ HRESULT dd_SetDisplayMode(DWORD dwWidth, DWORD dwHeight, DWORD dwBPP, DWORD dwFlags);
+ HRESULT dd_SetCooperativeLevel(HWND hwnd, DWORD dwFlags);
+ HRESULT dd_RestoreDisplayMode();
 diff --git a/inc/dllmain.h b/inc/dllmain.h
 index f23fef6..76d25f3 100644
 --- a/inc/dllmain.h
@@ -79,27 +100,21 @@ index ccccb75..8e94797 100644
  extern BOOL g_oglu_got_version2;
  extern BOOL g_oglu_got_version3;
 diff --git a/src/config.c b/src/config.c
-index 2112bcc..b4ba1a3 100644
+index 2112bcc..b4da0c8 100644
 --- a/src/config.c
 +++ b/src/config.c
-@@ -112,6 +112,16 @@ void cfg_load()
+@@ -112,6 +112,10 @@ void cfg_load()
          g_config.window_rect.left = g_config.window_rect.top = -32000;
      }
  
-+    g_config.fixed_4k = g_config.window_rect.right == 3840 && g_config.window_rect.bottom == 2160;
++    g_config.fixed_4k = g_ddraw->windowed && !g_ddraw->fullscreen && g_config.window_rect.right == 3840 && g_config.window_rect.bottom == 2160;
 +    if (g_config.fixed_4k)
-+    {
-+        if (g_ddraw->fullscreen || !g_ddraw->windowed)
-+            g_ddraw->border = FALSE;
-+        g_ddraw->windowed = TRUE;
-+        g_ddraw->fullscreen = FALSE;
 +        g_ddraw->resizable = FALSE;
-+    }
 +
      if (cfg_get_bool("singlecpu", TRUE))
      {
          SetProcessAffinityMask(GetCurrentProcess(), 1);
-@@ -147,33 +157,12 @@ void cfg_load()
+@@ -147,33 +151,12 @@ void cfg_load()
      {
          g_ddraw->renderer = d3d9_render_main;
      }
@@ -136,7 +151,7 @@ index 2112bcc..b4ba1a3 100644
  }
  
 diff --git a/src/dd.c b/src/dd.c
-index a7d7149..e3353ae 100644
+index a7d7149..1b044b0 100644
 --- a/src/dd.c
 +++ b/src/dd.c
 @@ -3,6 +3,7 @@
@@ -147,17 +162,125 @@ index a7d7149..e3353ae 100644
  #include "config.h"
  #include "mouse.h"
  #include "wndproc.h"
-@@ -398,7 +399,8 @@ HRESULT dd_SetDisplayMode(DWORD dwWidth, DWORD dwHeight, DWORD dwBPP, DWORD dwFl
+@@ -380,6 +381,47 @@ HRESULT dd_RestoreDisplayMode()
+     return DD_OK;
+ }
+ 
++RECT dd_output_viewport(int width, int height)
++{
++    int w = width, h = height;
++    int x = 0, y = 0;
++
++    if (g_ddraw->boxing)
++    {
++        w = g_ddraw->width;
++        h = g_ddraw->height;
++
++        for (int i = 20; i-- > 1;)
++        {
++            if (g_ddraw->width * i <= width && g_ddraw->height * i <= height)
++            {
++                w *= i;
++                h *= i;
++                break;
++            }
++        }
++
++        y = height / 2 - h / 2;
++        x = width / 2 - w / 2;
++    }
++    else if (g_ddraw->maintas)
++    {
++        h = (int)(((float)g_ddraw->height / g_ddraw->width) * w);
++
++        if (h > height)
++        {
++            w = (int)(((float)w / h) * height);
++
++            h = height;
++        }
++
++        y = height / 2 - h / 2;
++        x = width / 2 - w / 2;
++    }
++
++    return (RECT){ x, y, x + w, y + h };
++}
++
+ HRESULT dd_SetDisplayMode(DWORD dwWidth, DWORD dwHeight, DWORD dwBPP, DWORD dwFlags)
+ {
+     if (dwBPP != 8 && dwBPP != 16 && dwBPP != 32)
+@@ -398,8 +440,6 @@ HRESULT dd_SetDisplayMode(DWORD dwWidth, DWORD dwHeight, DWORD dwBPP, DWORD dwFl
  
      if (!g_ddraw->mode.dmPelsWidth)
      {
 -        ChangeDisplaySettings(NULL, 0);
-+        if (!g_ddraw->windowed)
-+            ChangeDisplaySettings(NULL, 0);
- 
+-
          g_ddraw->mode.dmSize = sizeof(DEVMODE);
          g_ddraw->mode.dmDriverExtra = 0;
-@@ -697,7 +699,19 @@ HRESULT dd_SetDisplayMode(DWORD dwWidth, DWORD dwHeight, DWORD dwBPP, DWORD dwFl
+ 
+@@ -441,7 +481,7 @@ HRESULT dd_SetDisplayMode(DWORD dwWidth, DWORD dwHeight, DWORD dwBPP, DWORD dwFl
+     BOOL border = g_ddraw->border;
+     BOOL nonexclusive = FALSE;
+ 
+-    if (g_ddraw->fullscreen)
++    if (g_ddraw->fullscreen || !g_ddraw->windowed)
+     {
+         g_ddraw->render.width = g_ddraw->mode.dmPelsWidth;
+         g_ddraw->render.height = g_ddraw->mode.dmPelsHeight;
+@@ -592,46 +632,11 @@ HRESULT dd_SetDisplayMode(DWORD dwWidth, DWORD dwHeight, DWORD dwBPP, DWORD dwFl
+         }
+     }
+ 
+-    g_ddraw->render.viewport.width = g_ddraw->render.width;
+-    g_ddraw->render.viewport.height = g_ddraw->render.height;
+-    g_ddraw->render.viewport.x = 0;
+-    g_ddraw->render.viewport.y = 0;
+-
+-    if (g_ddraw->boxing)
+-    {
+-        g_ddraw->render.viewport.width = g_ddraw->width;
+-        g_ddraw->render.viewport.height = g_ddraw->height;
+-
+-        for (int i = 20; i-- > 1;)
+-        {
+-            if (g_ddraw->width * i <= g_ddraw->render.width && g_ddraw->height * i <= g_ddraw->render.height)
+-            {
+-                g_ddraw->render.viewport.width *= i;
+-                g_ddraw->render.viewport.height *= i;
+-                break;
+-            }
+-        }
+-
+-        g_ddraw->render.viewport.y = g_ddraw->render.height / 2 - g_ddraw->render.viewport.height / 2;
+-        g_ddraw->render.viewport.x = g_ddraw->render.width / 2 - g_ddraw->render.viewport.width / 2;
+-    }
+-    else if (g_ddraw->maintas)
+-    {
+-        g_ddraw->render.viewport.width = g_ddraw->render.width;
+-        g_ddraw->render.viewport.height =
+-            (int)(((float)g_ddraw->height / g_ddraw->width) * g_ddraw->render.viewport.width);
+-
+-        if (g_ddraw->render.viewport.height > g_ddraw->render.height)
+-        {
+-            g_ddraw->render.viewport.width =
+-                (int)(((float)g_ddraw->render.viewport.width / g_ddraw->render.viewport.height) * g_ddraw->render.height);
+-
+-            g_ddraw->render.viewport.height = g_ddraw->render.height;
+-        }
+-
+-        g_ddraw->render.viewport.y = g_ddraw->render.height / 2 - g_ddraw->render.viewport.height / 2;
+-        g_ddraw->render.viewport.x = g_ddraw->render.width / 2 - g_ddraw->render.viewport.width / 2;
+-    }
++    RECT viewport = dd_output_viewport(g_ddraw->render.width, g_ddraw->render.height);
++    g_ddraw->render.viewport.x = viewport.left;
++    g_ddraw->render.viewport.y = viewport.top;
++    g_ddraw->render.viewport.width = viewport.right - viewport.left;
++    g_ddraw->render.viewport.height = viewport.bottom - viewport.top;
+ 
+     g_ddraw->render.scale_w = ((float)g_ddraw->render.viewport.width / g_ddraw->width);
+     g_ddraw->render.scale_h = ((float)g_ddraw->render.viewport.height / g_ddraw->height);
+@@ -697,7 +702,19 @@ HRESULT dd_SetDisplayMode(DWORD dwWidth, DWORD dwHeight, DWORD dwBPP, DWORD dwFl
  
          RECT dst = { x, y, g_ddraw->render.width + x, g_ddraw->render.height + y };
  
@@ -177,7 +300,7 @@ index a7d7149..e3353ae 100644
          real_SetWindowPos(g_ddraw->hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED);
          real_MoveWindow(g_ddraw->hwnd, dst.left, dst.top, (dst.right - dst.left), (dst.bottom - dst.top), TRUE);
  
-@@ -830,7 +844,7 @@ HRESULT dd_SetCooperativeLevel(HWND hwnd, DWORD dwFlags)
+@@ -830,7 +847,7 @@ HRESULT dd_SetCooperativeLevel(HWND hwnd, DWORD dwFlags)
              pfd.cColorBits = g_ddraw->render.bpp ? g_ddraw->render.bpp : g_ddraw->mode.dmBitsPerPel;
              pfd.iLayerType = PFD_MAIN_PLANE;
  
@@ -186,7 +309,7 @@ index a7d7149..e3353ae 100644
          }
  
          if (!g_ddraw->devmode)
-@@ -943,6 +957,7 @@ ULONG dd_Release()
+@@ -943,6 +960,7 @@ ULONG dd_Release()
  
      if (g_ddraw->ref == 0)
      {
@@ -377,7 +500,7 @@ index 9e93450..1b7289b 100644
 +        QueryPerformanceCounter(&begin);
  
 +        BOOL changed=FALSE;
-+        if(gameplay && g_ddraw->render.minfps<0) WaitForSingleObject(g_ddraw->render.sem,16);
++        if(gameplay && g_ddraw->render.minfps<0 && !world_continuous_winter()) WaitForSingleObject(g_ddraw->render.sem,16);
          EnterCriticalSection(&g_ddraw->cs);
  
          if (g_ddraw->primary && 
@@ -460,7 +583,7 @@ index 9e93450..1b7289b 100644
 +                    world_draw_gameplay();d3d9_scene_surface(16);
 +                }else{had_gameplay=FALSE;d3d9_scene_surface(0);}
 +            }
-+            d3d9_scene_end();
++            world_winter_button(remastered && !gameplay);d3d9_scene_end();
 +        }else IDirect3DDevice9_DrawPrimitive(g_d3d9.device,D3DPT_TRIANGLESTRIP,0,2);
          IDirect3DDevice9_EndScene(g_d3d9.device);
  
@@ -648,9 +771,9 @@ index 87c6b1e..c10e3a3 100644
      while (g_ogl.use_opengl && g_ddraw->render.run &&
          (g_ddraw->render.minfps < 0 || WaitForSingleObject(g_ddraw->render.sem, timeout) != WAIT_FAILED))
      {
-+        /* Wake immediately for new game input or drawing. Idle animation uses
-+           a timer instead of repeatedly submitting identical frames. */
-+        if(gameplay && g_ddraw->render.minfps<0)
++        /* The frame limiter paces continuous winter wind. Other scenes
++           keep the existing wait for game input or drawing. */
++        if(gameplay && g_ddraw->render.minfps<0 && !world_continuous_winter())
 +            WaitForSingleObject(g_ddraw->render.sem,16);
 +        /* Leave gameplay uploads pending while presenting the native dialog. */
 +        if (g_ddraw->bnet_active && bnet_hd_active()) {
@@ -807,7 +930,7 @@ index 87c6b1e..c10e3a3 100644
 +                if(background_saved && world_overlay_dialog())output_paused_background(FALSE);
 +            }else gameplay_background=FALSE;
              glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, 0);
-+            world_draw_direct(remastered && frame_snapshot);
++            world_draw_direct(remastered && frame_snapshot);world_winter_button(remastered && !gameplay);
              glBindVertexArray(0);
 +            output_end(g_ddraw->render.viewport.x,g_ddraw->render.viewport.y,g_ddraw->render.viewport.width,g_ddraw->render.viewport.height);
          }
@@ -1050,7 +1173,7 @@ index 230d050..eb437d9 100644
  #include "debug.h"
  
  
-+BOOL graphics_menu_message(HWND,UINT);
++BOOL graphics_menu_message(HWND,UINT,WPARAM,LPARAM);
 +
  LRESULT CALLBACK fake_WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
  {
@@ -1069,13 +1192,6 @@ index 230d050..eb437d9 100644
      }
  
 +    if (update_notice_message(hWnd,uMsg,wParam))return 0;
-+    if (graphics_menu_message(hWnd,uMsg))return 0;
++    if (graphics_menu_message(hWnd,uMsg,wParam,lParam))return 0;
      return CallWindowProcA(g_ddraw->wndproc, hWnd, uMsg, wParam, lParam);
  }
-diff --git a/ddraw.rc b/ddraw.rc
---- a/ddraw.rc
-+++ b/ddraw.rc
-@@ -1,2 +1,3 @@
-+#include "src/update_dialog.h"
- #define str(s) #s
- #define ver_str(a,b,c,d) str(a) "." str(b) "." str(c) "." str(d)

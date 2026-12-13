@@ -8,6 +8,7 @@ source = source[source.index("vec3 ownerColor"):source.rindex("#endif")]
 samplers = "Texture CombatPalette FootmanMap FootmanArt FootmanTeam HumanSidebar WorldLand WorldUnits WorldArt WorldMasks OrcSidebar HudFont WorldCharms WakePattern DialogArt DialogMap".split()
 constants = "InputSize TextureSize DirectRect DirectAtlas GameplayMinimap GameplayView NativeDialog UnitMapSize DirectCommand WorldReady DialogFaction WorldTime WaterTileset FootmanEnabled ClassicGraphics PausedGrayscale".split()
 header = """
+#define D3D9_SHADER 1
 #define vec2 float2
 #define vec3 float3
 #define vec4 float4

@@ -40,6 +40,12 @@ Use a separate writable Combat test installation with the release assets install
 
 Set REMASTER_VERSION in renderer/src/update_notice.h to the release version. Put the same numeric version on the first line of update.txt and the player facing changes on subsequent lines. Upload update.txt as an asset of the latest GitHub release so older installations can display it.
 
+Build the English 5.0 configurator on Windows with the following command. Include its output in the Game payload, its hash in the manifest, and the same executable in the full English game.
+
+```powershell
+python tools/build_combat_config.py "C:\War2Combat.orig\Warcraft II Config.exe" "Game\Warcraft II Config.exe"
+```
+
 Build tools/merge_combat_menus.cpp with the StormLib v9.40 headers and Win32 import library. Package the helper and the matching Win32 StormLib.dll together in the installer’s Setup folder.
 
 ```sh
