@@ -312,17 +312,33 @@ static void check_field(void){
         cells|=1<<(fir_cell%4);
     }
     assert(cells==7);
+    /* A change in vision alone must never switch poses or stop the wind.
+       Compare at the same instant, with a hidden strike on the fogged tree. */
     for(int fog=1;fog<=16;fog++){
-        v->dim[1]=fog;
-        grove.map[3][6].active=1;
-        grove.map[3][6].struck=grove.clock;
+        grove.clock+=57;
         fir_phase=-1;
         draws=0;
         grove_draw(v);
-        assert(!grove.map[3][6].active && draws==1 && fir_phase==-1);
+        assert(draws==1 && fir_phase>0);
+        float wind=fir_phase;
+        int cell=fir_cell;
+        v->dim[1]=fog;
+        grove.map[3][6].active=1;
+        grove.map[3][6].struck=grove.clock-65;
+        fir_phase=-1;
+        draws=0;
+        grove_draw(v);
+        assert(!grove.map[3][6].active && draws==1 && fir_phase==wind && fir_cell==cell);
+        v->dim[1]=0;
+        fir_phase=-1;
+        draws=0;
+        grove_draw(v);
+        assert(draws==1 && fir_phase==wind && fir_cell==cell);
     }
-    v->dim[1]=0;
     v->dim[0]=v->dark[0]=v->dim[1]=v->dark[1]=16;
+    draws=0;
+    grove_draw(v);
+    assert(draws==0);
     draws=0;
     field_understory(&f,v);
     assert(draws==1);

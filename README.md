@@ -1,10 +1,14 @@
-# War2Combat Remaster 2.0.2 Beta
+# War2Combat Remaster 2.0.3 Beta
 
-[Download 2.0.2](https://github.com/Lancelight/War2Combat-HD/releases/tag/v2.0.2)
+[Download 2.0.3](https://github.com/Lancelight/War2Combat-HD/releases/tag/v2.0.3)
+
+## Tree sway under fog
+
+Trees keep swaying in explored areas even after your units move away. When you return, the branches continue from the same point in the wind cycle. Chopping effects still require vision, and unexplored areas stay hidden.
 
 ## Tree shadows
 
-Summer and Summer Short now cast softer green shadows on grass. Summer Short and Winter Short use smaller shadows that match the shorter trees. Winter keeps its cool shadows on snow.
+Summer and Summer Short cast softer green shadows on grass. Summer Short and Winter Short use smaller shadows that match the shorter trees. Winter keeps its cool shadows on snow.
 
 ## Summer and Summer Short
 
@@ -18,15 +22,15 @@ Open the Game Menu in Remastered and press **W** or click the tileset button. An
 
 Observer mode keeps your current look until you choose one while observing. After that, entering Observer mode, including through `/obs me`, uses the saved observer choice for that map type. Playing again restores the playing choice.
 
-### Get 2.0.2
+### Get 2.0.3
 
-**Existing 2.0 beta users** can download [Update2.exe](https://github.com/Lancelight/War2Combat-HD/releases/download/v2.0.2/Update2.exe). Close Warcraft II and run the updater beside `Warcraft II BNE.exe` to use that beta folder automatically. If you run it from Downloads, select your beta folder. Beta 1 needs this first manual update. The updater selects a smaller patch when the installed renderer matches. If you have 2.0.1, you can also accept the update prompt outside a match.
+**Existing 2.0 beta users** can download [Update2.exe](https://github.com/Lancelight/War2Combat-HD/releases/download/v2.0.3/Update2.exe). Close Warcraft II and run the updater beside `Warcraft II BNE.exe` to use that beta folder automatically. If you run it from Downloads, select your beta folder. Beta 1 needs this first manual update. The updater selects a smaller patch when the installed renderer matches. If you have 2.0.1 or 2.0.2, you can also accept the update prompt outside a match.
 
 **New players** can choose one download.
 
-* [Full English game](https://github.com/Lancelight/War2Combat-HD/releases/download/v2.0.2/War2Combat-2.0.2-Full-English.zip) includes the game. Extract to a new writable folder and run `Warcraft II BNE.exe` inside it.
-* [Setup](https://github.com/Lancelight/War2Combat-HD/releases/download/v2.0.2/War2Combat-2.0.2-Setup.exe) installs the beta on a separate copy of English Combat 4.6 or 5.0.
-* [Manual mod package](https://github.com/Lancelight/War2Combat-HD/releases/download/v2.0.2/War2Combat-2.0.2-Mod.zip) contains the same files, source and installation scripts. Extract it and run `install_remaster.bat`.
+* [Full English game](https://github.com/Lancelight/War2Combat-HD/releases/download/v2.0.3/War2Combat-2.0.3-Full-English.zip) includes the game. Extract to a new writable folder and run `Warcraft II BNE.exe` inside it.
+* [Setup](https://github.com/Lancelight/War2Combat-HD/releases/download/v2.0.3/War2Combat-2.0.3-Setup.exe) installs the beta on a separate copy of English Combat 4.6 or 5.0.
+* [Manual mod package](https://github.com/Lancelight/War2Combat-HD/releases/download/v2.0.3/War2Combat-2.0.3-Mod.zip) contains the same files, source and installation scripts. Extract it and run `install_remaster.bat`.
 
 Keep the beta in its own folder. The [stable 1.x release](https://github.com/Lancelight/War2Combat-HD/releases/latest) has its own updater.
 

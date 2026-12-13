@@ -53,8 +53,8 @@ static int grove_removed_with_target(int id,int dy){
     return dy==0;
 }
 
-/* A tall fir covers more than its root cell. Hold the complete sprite
-   still even at a partial fog edge so a hidden hit cannot move its tip. */
+/* A tall fir covers more than its root cell. Suppress impacts at partial
+   fog edges so a hidden hit cannot move the exposed tip. */
 static int grove_visible(const TerrainView *view,unsigned i){
     return !view->dim[i] && (i<view->cols || !view->dim[i-view->cols]);
 }
@@ -284,9 +284,8 @@ static void grove_draw(const TerrainView *view){
                 hit->active=0;
                 continue;
             }
-            int visible=grove_visible(view,i);
             DWORD age=hit->active?grove.clock-hit->struck:POWDER_MS;
-            if(age>=POWDER_MS || !visible)hit->active=0;
+            if(age>=POWDER_MS || !grove_visible(view,i))hit->active=0;
             int x,y;
             unsigned seed=grove_origin(col,row,&x,&y);
             int pose=!hit->active || age>=270?0:age<90?1:age<175?2:3;
@@ -301,7 +300,9 @@ static void grove_draw(const TerrainView *view){
                 if(scene.look==LOOK_SPRING && variant==1 && (seed&3))variant=0;
                 if(scene.look==LOOK_AUTUMN && variant==2 && (seed&1))variant=0;
             }
-            if(visible && grove.breeze_page && (!pose || leafy_forest() || compact)){
+            /* Explored trees keep the same wind phase through fog changes.
+               The shader still dims and clips each pixel by visibility. */
+            if(grove.breeze_page && (!pose || leafy_forest() || compact)){
                 /* Use the same rounded phase for the atlas cell and the shader
                    so both cross pose boundaries on exactly the same frame. */
                 float phase=grove_phase(mx,my,seed,pose,age);
