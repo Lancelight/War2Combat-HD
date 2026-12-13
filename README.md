@@ -1,27 +1,34 @@
-# War2Combat Remaster 2.0 Beta 1
+# War2Combat Remaster 2.0.1 Beta
 
-[Download Beta 1](https://github.com/Lancelight/War2Combat-HD/releases/tag/v2.0.0-beta.1)
+[Download 2.0.1](https://github.com/Lancelight/War2Combat-HD/releases/tag/v2.0.1)
 
-## Enhanced Winter
+## Summer and Summer Short
 
-**War2Combat Remaster 2.0 Beta 1 is an optional preview.** The [stable 1.x release](https://github.com/Lancelight/War2Combat-HD/releases/latest) stays on its own update channel. Keep your beta in a separate folder and download future betas from GitHub.
+Summer brings deeper green grass, swaying trees, animated farms and flags, and birds, rabbits, foxes and frogs. Try the taller canopy while watching a match. For tighter building placement, **Summer Short** and **Winter Short** keep trees within the original height. Staggered trunks and occasional pairs break up the rows.
 
-### Play the beta
+On taller custom looks, a yellow line marks the visible treeline while you place a building. The Short options and Original leave the placement display unchanged.
 
-1. For a fresh game, download **War2Combat-2.0-Beta1-Full-English.zip**. Extract it to a new writable folder and run **Warcraft II BNE.exe** inside the beta folder.
-2. For an existing setup, use **War2Combat-2.0-Beta1-Setup.exe** on a separate copy of unmodified English Combat 4.6 or 5.0. The **Mod.zip** contains the same payload with installation and removal scripts. Choose just one download.
-3. Start any map that uses the winter tileset. Open **Menu**, select **Remastered**, then press **W** or click the tileset button to compare Enhanced and Original. The game remembers your choice. Classic remains a separate option.
+### Choose your scenery
 
-### What to look for
+Open the Game Menu in Remastered and press **W** or click the tileset button. Any map can use Spring, Summer, Autumn, Winter, Summer Short or Winter Short. Matching seasons appear first. Each map type remembers its own choice. Select Original to restore the map’s native scenery.
 
-* Snow covered firs sway in the wind. Watch which trees react to a single, double or triple chop. Trees hidden by fog stay still.
-* Branches overlap workers and buildings according to their position. Flying units stay above the canopy.
-* Waves blend into the ice along the shore. Ships cast reflections on the enhanced water.
-* Both factions have moving flags and melting icicles. Look for sheep in the human pens and a cooking fire at the orc farms.
+Observer mode keeps your current look until you choose one while observing. After that, entering Observer mode, including through `/obs me`, uses the saved observer choice for that map type. Playing again restores the playing choice.
 
-Please [report beta issues](https://github.com/Lancelight/War2Combat-HD/issues) with your map name, display resolution, graphics card and a screenshot or replay if available.
+### Get 2.0.1
 
-For the manual mod package, extract the ZIP and run **install_remaster.bat**. Choose a separate Combat copy. Setup preserves custom hotkeys in War2Patch.mpq. The original CD executable is unsupported.
+**Existing 2.0 beta users** can download [Update.exe](https://github.com/Lancelight/War2Combat-HD/releases/download/v2.0.1/Update.exe), close the game and select the beta folder. Beta 1 needs this first manual update. The updater selects a smaller patch when the installed renderer matches. Starting with 2.0.1 the beta can offer future updates outside matches.
+
+**New players** can choose one download.
+
+* [Full English game](https://github.com/Lancelight/War2Combat-HD/releases/download/v2.0.1/War2Combat-2.0.1-Full-English.zip) includes the game. Extract to a new writable folder and run `Warcraft II BNE.exe` inside it.
+* [Setup](https://github.com/Lancelight/War2Combat-HD/releases/download/v2.0.1/War2Combat-2.0.1-Setup.exe) installs the beta on a separate copy of English Combat 4.6 or 5.0.
+* [Manual mod package](https://github.com/Lancelight/War2Combat-HD/releases/download/v2.0.1/War2Combat-2.0.1-Mod.zip) contains the same files, source and installation scripts. Extract it and run `install_remaster.bat`.
+
+Keep the beta in its own folder. The [stable 1.x release](https://github.com/Lancelight/War2Combat-HD/releases/latest) has its own updater.
+
+### Beta feedback
+
+Please [report issues](https://github.com/Lancelight/War2Combat-HD/issues) with the map, selected look, resolution and a screenshot or replay if available. Feedback on tight building placement, live observer switches and performance is especially useful.
 
 ## Change the display resolution
 

@@ -1,7 +1,7 @@
 ; Build with makensis -DPAYLOAD=<extracted mod folder> -DOUTPUT=<installer exe>.
 Unicode true
 RequestExecutionLevel user
-Name "War2Combat Remaster 2.0 Beta 1"
+Name "War2Combat Remaster 2.0.1 Beta"
 OutFile "${OUTPUT}"
 InstallDir "C:\War2Combat-Beta"
 DirText "Select a separate copy of English Combat that contains Warcraft II BNE.exe. Keep your stable game in its own folder."

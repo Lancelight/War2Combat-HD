@@ -1,3 +1,3 @@
-2.0.0
-War2Combat Remaster 2.0 Beta 1
-Enhanced Winter adds new snow, moving firs, harvest reactions, icy shorelines, ship reflections and animated settlements. Open Menu in Remastered mode on a winter map and press W to compare the artwork. This beta uses separate downloads.
+2.0.1
+War2Combat Remaster 2.0.1 Beta
+Open the Game Menu in Remastered and press W to cycle through the seasons on any map. Summer Short and Winter Short keep the original tree height. Taller trees get a yellow placement guide. Observer mode can remember a separate look. Beta downloads stay separate from stable releases.

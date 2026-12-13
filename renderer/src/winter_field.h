@@ -3,13 +3,18 @@
    decoration and weather pages. All layers use the shared HD scene. */
 #include <math.h>
 enum { FIELD_TILE=333, FIELD_DETAIL=4, FIELD_AIR=5, FIELD_PAGES=6 };
-typedef struct { int slot[FIELD_PAGES], unavailable, effects_page, bank_page; } Snowfield;
+typedef struct {
+    int slot[FIELD_PAGES], unavailable, effects_page, bank_page;
+    const Frame *wildlife;
+} Snowfield;
 
 static int field_prepare(Snowfield *field){
     grove.breeze_page=field->effects_page=field->bank_page=0;
+    field->wildlife=NULL;
     if(field->unavailable || scene.tile_count<=FIELD_TILE)return 0;
     const Frame *r=&scene.frame[scene.tile[FIELD_TILE]];
-    if((r->poses!=FIELD_PAGES+1 && r->poses!=FIELD_PAGES+3 && r->poses!=FIELD_PAGES+4) || strcmp(r->name,"iceland_333"))return 0;
+    int actions=leafy_forest() && summer_art() && r->poses==15;
+    if((!actions && r->poses!=FIELD_PAGES+1 && r->poses!=FIELD_PAGES+3 && r->poses!=FIELD_PAGES+4) || strcmp(r->name,leafy_forest()?"forest_333":"iceland_333"))return 0;
     for(int i=0;i<FIELD_PAGES;i++){
         int slot=page_slot(r->group,r->placements[i+1].page);
         if(slot<0){
@@ -23,12 +28,15 @@ static int field_prepare(Snowfield *field){
         field->effects_page=1+page_slot(r->group,r->placements[7].page);
         grove.breeze_page=1+page_slot(r->group,r->placements[8].page);
     }
-    if(r->poses==FIELD_PAGES+4)
+    /* Extra views are requested only for visible animals. */
+    if(actions)field->wildlife=r;
+    if(r->poses>=FIELD_PAGES+4)
         field->bank_page=1+page_slot(r->group,r->placements[9].page);
     return 1;
 }
 
 static int field_bank(const Snowfield *field,int id){
+    if(leafy_forest())return field->bank_page && id>=254 && id<=283;
     return field->bank_page && id>=243 && id<=274;
 }
 
@@ -40,6 +48,7 @@ static unsigned field_pose(int id,const Frame *r){
 }
 
 static int field_ground(int id){
+    if(leafy_forest())return (id>=222 && id<=253) || (id>=340 && id<=355) || id==110 || grove_tile(id);
     return (id>=215 && id<=242) || (id>=333 && id<=362) || id==110 || grove_tile(id);
 }
 
@@ -59,6 +68,7 @@ static void field_layer(int slot,int u,int v,int w,int h,float x,float y){
 }
 
 static int field_detail(int id){
+    if(leafy_forest())return -1;
     if(id==110)return 0;
     if(id>=336 && id<=347)return 1+id-336;
     if(id>=351 && id<=362)return 13+id-351;
@@ -77,7 +87,30 @@ static void field_debris(const Snowfield *field,const TerrainView *view,unsigned
     double t=.001*grove.clock;
     if(id==110 || grove_tile(id)){
         field_layer(slot,u,id==110?0:32,32,32,x-16,y-(id==110?16:7));
-    }else if(((id>=275 && id<=305) || (id>=309 && id<=311)) && seed%11==0){
+    }else if(leafy_forest()){
+        if(!summer_art() || !field_ground(id) || seed%9)return;
+        unsigned mx=units.minimap.camera_x+i%view->cols,my=units.minimap.camera_y+i/view->cols;
+        int visible=view->visibility_valid && !view->dim[i] && !view->dark[i];
+        double wind=summer_phase(mx,my,.29);
+        int continuous=visible && direct_scene.motion>=0;
+        /* Use the first blade card as the rest pose. The shader bends its
+           tips while keeping the stem bases fixed in map space. */
+        float unused;
+        int frame=visible && !continuous?summer_pose(wind,&unused):0;
+        if(continuous)glUniform4f(direct_scene.motion,sin(wind),cos(wind)-1,-1,0);
+        field_layer(slot,32*frame,64,32,32,x-16,y-16);
+        if(visible && seed%99==0){
+            double phase=t*.9+(seed&31);
+            if(continuous){
+                double flap=cos(t*12.566370614359172);
+                glUniform4f(direct_scene.motion,1./sqrt(.05+.95*flap*flap),0,-2,0);
+            }
+            int wing=continuous?0:((int)(t*16)&7);
+            field_layer(slot,32*wing,96,32,32,x-16+6*sin(phase),y-19+3*cos(phase*2));
+        }
+        if(continuous)glUniform4f(direct_scene.motion,0,0,0,0);
+    }
+    else if(((id>=275 && id<=305) || (id>=309 && id<=311)) && seed%11==0){
         field_layer(slot,u,64,32,32,x-16+4*sin(.49*t+seed),y-16+2*sin(t+seed));
     }else if(id>=121 && id<=158 && seed%5==0){
         /* Powder pushed off a ridge in the direction of the field wind. */
@@ -92,15 +125,18 @@ static void field_understory(const Snowfield *field,const TerrainView *view){
     glUniform1i(direct_scene.pass,4);
     for(unsigned i=0;i<view->cols*view->rows;i++){
         if(view->dim[i]==16 && view->dark[i]==16)continue;
-        int id=(view->ids[i]&2047)-16;
+        int id=art_tile(view->ids[i]);
         if(field->effects_page){
             field_debris(field,view,i,id);
             if(id==110)continue;
         }
         if(field_bank(field,id)){
-            int n=id-243;
+            int n=id-(leafy_forest()?254:243);
+            int painted=summer_art() && direct_scene.motion>=0;
+            if(painted)glUniform4f(direct_scene.motion,slot+1,0,0,-1);
             field_layer(field->bank_page-1,32*(n%8),32*(n/8),32,32,
                         176+32*(i%view->cols),16+32*(i/view->cols));
+            if(painted)glUniform4f(direct_scene.motion,0,0,0,0);
             continue;
         }
         int n=field_detail(id);
@@ -109,7 +145,7 @@ static void field_understory(const Snowfield *field,const TerrainView *view){
         field_layer(slot,32*(n%8),32*(n/8),32,32,176+32*(i%view->cols),16+32*(i/view->cols));
     }
     for(unsigned i=0;i<view->cols*view->rows;i++){
-        if(!grove_tile((view->ids[i]&2047)-16) || (view->dim[i]==16 && view->dark[i]==16))continue;
+        if(!grove_tile(art_tile(view->ids[i])) || (view->dim[i]==16 && view->dark[i]==16))continue;
         int x,y;
         grove_origin(i%view->cols,i/view->cols,&x,&y);
         field_layer(slot,160,160,96,64,x-24,y-44);
@@ -139,7 +175,7 @@ static void field_weather(const Snowfield *field,const TerrainView *view){
     /* Integrate the speed modulation so the wind never jumps or reverses. */
     double wind=field->effects_page?t+.86*sin(.43*t)+.14*sin(1.27*t):t;
     unsigned count=sizeof(bands)/sizeof(bands[0]);
-    if(!field->effects_page)count-=2;
+    if(leafy_forest() || !field->effects_page)count-=2;
     glUniform1i(direct_scene.pass,4);
     for(unsigned i=0;i<count;i++){
         const SnowBand *b=&bands[i];

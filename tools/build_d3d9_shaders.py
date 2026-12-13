@@ -6,7 +6,7 @@ import sys
 source = Path(__file__).with_name("world-bilinear.glsl").read_text()
 source = source[source.index("vec3 ownerColor"):source.rindex("#endif")]
 samplers = "Texture CombatPalette FootmanMap FootmanArt FootmanTeam HumanSidebar WorldLand WorldUnits WorldArt WorldMasks OrcSidebar HudFont WorldCharms WakePattern DialogArt DialogMap".split()
-constants = "InputSize TextureSize DirectRect DirectAtlas GameplayMinimap GameplayView NativeDialog UnitMapSize DirectCommand WorldReady DialogFaction WorldTime WaterTileset FootmanEnabled ClassicGraphics PausedGrayscale".split()
+constants = "InputSize TextureSize DirectRect DirectAtlas GameplayMinimap GameplayView NativeDialog UnitMapSize DirectCommand WorldReady DialogFaction WorldTime WaterTileset FootmanEnabled ClassicGraphics PausedGrayscale BuildGuide".split()
 header = """
 #define D3D9_SHADER 1
 #define vec2 float2
@@ -23,7 +23,7 @@ static float4 TEX0;
 for reg,name in enumerate(samplers):
     header += f"sampler2D {name} : register(s{reg});\n"
 for reg,name in enumerate(constants):
-    size = 2 if name in ("InputSize","TextureSize","GameplayView","UnitMapSize") else 4 if name in ("DirectRect","DirectAtlas","GameplayMinimap","NativeDialog") else 1
+    size = 2 if name in ("InputSize","TextureSize","GameplayView","UnitMapSize") else 4 if name in ("DirectRect","DirectAtlas","GameplayMinimap","NativeDialog","BuildGuide") else 1
     header += f"float{size if size != 1 else ''} {name} : register(c{reg});\n"
 source = re.sub(r"^uniform .*?;", "", source, flags=re.M)
 # HLSL requires every vector constructor component. A scalar cast broadcasts.

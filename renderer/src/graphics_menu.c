@@ -1,13 +1,15 @@
 #include <windows.h>
 #include "dd.h"
+#include "forest.h"
+#include <stdio.h>
 #include "ddsurface.h"
 #include "update_notice.h"
 
 #define CLASSIC_PREFERENCE ".\\Graphics\\Classic.selected"
 
-#define WINTER_PREFERENCE ".\\Graphics\\OriginalWinter.selected"
-static volatile LONG original_winter, winter_button;
-static BOOL winter_installed, winter_panel;
+#include "terrain_preferences.h"
+static volatile LONG terrain_button;
+static BOOL terrain_panel;
 static BOOL classic;
 static BOOL live_switch;
 static UINT initialize_message, install_sprites_message, refresh_sprites_message;
@@ -59,14 +61,11 @@ static int selection(void){
 }
 
 void graphics_menu_init(void){
+    terrain_init();
     live_switch=GetFileAttributesA("WorldHD/live-switch")!=INVALID_FILE_ATTRIBUTES;
     classic=GetFileAttributesA(CLASSIC_PREFERENCE)!=INVALID_FILE_ATTRIBUTES;
-    winter_installed=live_switch &&
-        GetFileAttributesA("WorldHD/winter/original/records.bin")!=INVALID_FILE_ATTRIBUTES &&
-        GetFileAttributesA("WorldHD/winter/original/sprite-modes.bin")!=INVALID_FILE_ATTRIBUTES;
-    InterlockedExchange(&original_winter,winter_installed && GetFileAttributesA(WINTER_PREFERENCE)!=INVALID_FILE_ATTRIBUTES);
-    InterlockedExchange(&winter_button,FALSE);
-    winter_panel=FALSE;
+    InterlockedExchange(&terrain_button,FALSE);
+    terrain_panel=FALSE;
     initialize_message=RegisterWindowMessageA("War2CombatTest.InitializeGraphicsRadio");
     initializing=FALSE;
     sprite_modes_select(!classic);
@@ -84,8 +83,8 @@ BOOL graphics_menu_request_sprite_refresh(void){
 BOOL graphics_menu_update(void){
     if(!live_switch)return TRUE;
     int selected=selection();
-    winter_panel=winter_installed && selected==2;
-    if(!winter_panel)InterlockedExchange(&winter_button,FALSE);
+    terrain_panel=selected==2;
+    if(!terrain_panel)InterlockedExchange(&terrain_button,FALSE);
     if(selected<0){
         if(repaint_on_close)graphics_menu_request_sprite_refresh();
         repaint_on_close=FALSE;initializing=FALSE;return !classic;
@@ -109,16 +108,11 @@ BOOL graphics_menu_update(void){
     return !classic;
 }
 
-/* The preference is independent of the Classic radio and defaults to the
-   new artwork. Only the game thread writes the marker after a menu click. */
-BOOL graphics_original_winter(void){
-    return InterlockedCompareExchange(&original_winter,0,0);
-}
-
-BOOL graphics_winter_panel(BOOL available){
-    BOOL visible=available && winter_panel && !classic;
-    InterlockedExchange(&winter_button,visible);
-    return visible;
+/* Encode the native map as era plus one. Zero means no active control. */
+BOOL graphics_terrain_panel(int era){
+    int enabled=terrain_panel && !classic && (unsigned)era<MAP_BASES && terrain_has_choices();
+    InterlockedExchange(&terrain_button,enabled?era+1:0);
+    return enabled;
 }
 
 RECT graphics_winter_rect(int width,int height){
@@ -127,13 +121,14 @@ RECT graphics_winter_rect(int width,int height){
     return box;
 }
 
-static BOOL winter_input(UINT msg,WPARAM key,LPARAM coords){
+static BOOL terrain_input(UINT msg,WPARAM key,LPARAM coords){
     static BOOL pressed;
     if(pressed && msg==WM_LBUTTONUP){pressed=FALSE;return TRUE;}
     if(msg==WM_KILLFOCUS)pressed=FALSE;
     BOOL keyboard=msg==WM_KEYDOWN && key=='W';
     if(!keyboard && msg!=WM_LBUTTONDOWN && msg!=WM_LBUTTONDBLCLK)return FALSE;
-    if(!InterlockedCompareExchange(&winter_button,0,0))return FALSE;
+    int panel=InterlockedCompareExchange(&terrain_button,0,0);
+    if(!panel)return FALSE;
     if(!keyboard){
         RECT box=graphics_winter_rect(g_ddraw->width,g_ddraw->height);
         int x=LOWORD(coords),y=HIWORD(coords);
@@ -143,12 +138,7 @@ static BOOL winter_input(UINT msg,WPARAM key,LPARAM coords){
     if(selection()!=2)return FALSE;
     if(keyboard && (coords&(1L<<30)))return TRUE;
     if(!keyboard)pressed=TRUE;
-    BOOL original=!graphics_original_winter();
-    if(original){
-        HANDLE file=CreateFileA(WINTER_PREFERENCE,GENERIC_WRITE,FILE_SHARE_READ,NULL,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,NULL);
-        if(file!=INVALID_HANDLE_VALUE)CloseHandle(file);
-    }else DeleteFileA(WINTER_PREFERENCE);
-    InterlockedExchange(&original_winter,original);
+    terrain_next(panel-1);
     InterlockedExchange(&g_ddraw->render.surface_updated,TRUE);
     ReleaseSemaphore(g_ddraw->render.sem,1,NULL);
     return TRUE;
@@ -157,7 +147,7 @@ static BOOL winter_input(UINT msg,WPARAM key,LPARAM coords){
 /* Initialize a newly opened menu on the game thread using its native shortcut.
    Recheck the panel so a closed menu never receives a gameplay command. */
 BOOL graphics_menu_message(HWND owner,UINT msg,WPARAM keycode,LPARAM coords){
-    if(winter_input(msg,keycode,coords))return TRUE;
+    if(terrain_input(msg,keycode,coords))return TRUE;
     if(refresh_sprites_message && msg==refresh_sprites_message){sprite_modes_refresh();return TRUE;}
     if(install_sprites_message && msg==install_sprites_message){sprite_modes_install();return TRUE;}
     if(!initialize_message || msg!=initialize_message)return FALSE;

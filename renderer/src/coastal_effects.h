@@ -22,12 +22,15 @@ static void collect_ship(unsigned key,int frame,int x,int y,int flags,int hp){
 }
 static void collect_coastal_effects(void){
     DWORD now=GetTickCount();
-    static int previous_era=-1;
-    if(previous_era!=scene.era){memset(fleet,0,sizeof(fleet));previous_era=scene.era;}
+    static int previous_era=-1,previous_look=-1;
+    if(previous_era!=scene.era || previous_look!=scene.look){
+        memset(fleet,0,sizeof(fleet));
+        previous_era=scene.era;previous_look=scene.look;
+    }
     ship_count=0;
     /* The two winter catalogs share era 1. Drop pending wrecks as well
        as reflections on a live switch, even when the era stays the same. */
-    if(box_loc<0 || !units.valid || scene.era<0 || (scene.era==1 && scene.original_winter)){
+    if(box_loc<0 || !units.valid || scene.era<0 || original_terrain()){
         memset(fleet,0,sizeof(fleet));
         return;
     }

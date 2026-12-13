@@ -2,6 +2,7 @@
    If given the installed Iceland tree transition table, check all nine
    neighboring positions of every standing tree against that table. */
 #include <assert.h>
+#include <stdlib.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -11,9 +12,9 @@ typedef uint32_t DWORD;
 typedef struct {unsigned short page; unsigned char x,y;} Placement;
 typedef struct {int group,poses; const char *name; Placement *placements; int w,h,crop_x,crop_y,foreground,surface_ship,submerged;} Frame;
 static UnitBatch units;
-static struct { int era,tile_count,grayscale,tile[500]; unsigned generation; Frame frame[500]; } scene;
+static struct { int era,look,tile_count,grayscale,tile[500]; unsigned generation; Frame frame[500]; } scene;
 static int unit_frame[DRAW_TYPES][BODY_FRAMES];
-static struct { int pass,rect,atlas; } direct_scene;
+static struct { int pass,rect,atlas,motion; } direct_scene;
 static double now;
 static int missing,draws;
 typedef struct {int64_t QuadPart;} LARGE_INTEGER;
@@ -26,7 +27,14 @@ static void log_event(const char *message){assert(missing);}
 #define GL_UNSIGNED_SHORT 0
 static float first_x,first_y,fir_phase;
 static int fir_cell;
+static int grass_draws,wing_draws;
+static float motion_mode,grass_sway;
 static void glUniform4f(int loc,float a,float b,float c,float d){
+    if(loc==direct_scene.motion){
+        motion_mode=c;
+        if(c==-1){grass_draws++;grass_sway=a;}
+        if(c==-2)wing_draws++;
+    }
     if(loc==direct_scene.atlas && d<0){
         fir_phase=-1.f-d;
         fir_cell=(int)a/48+5*((int)b/64);
@@ -41,8 +49,181 @@ static void gameplay_draw_body(const UnitDraw *d,int winter){
     assert(winter);
     body_order[d-units.draws]=++draws;
 }
+#include "../renderer/src/forest.h"
+#include "../renderer/src/terrain_art.h"
 #include "../renderer/src/winter_grove.h"
 #include "../renderer/src/winter_field.h"
+#include "../renderer/src/placement_guide.h"
+
+#include "../renderer/src/summer_wildlife.h"
+
+static void prepare_wildlife(void){
+    memset(&units,0,sizeof(units));
+    memset(&fauna,0,sizeof(fauna));
+    scene.era=0;
+    scene.look=LOOK_SUMMER;
+    scene.tile_count=363;
+    scene.tile[86]=86;
+    scene.frame[86].poses=GROVE_POSES;
+    MinimapView *m=&units.minimap;
+    TerrainView *v=&units.terrain;
+    m->side=v->cols=v->rows=10;
+    v->visibility_valid=1;
+    for(int i=0;i<100;i++)m->cells[i]=222+16;
+    m->cells[32]=m->cells[57]=86+16;
+}
+static void check_wildlife(void){
+    prepare_wildlife();
+    MinimapView *m=&units.minimap;
+    TerrainView *v=&units.terrain;
+    Animal *a=&fauna.list[0];
+    fauna.count=1;
+    a->from=wild_point(2,3,1);
+    a->depart=9000;
+    grove.clock=0;
+    Snowfield f={.effects_page=1};
+    draws=0;
+    scene.look=LOOK_ORIGINAL;
+    wild_draw(&f,v,1);
+    assert(!draws);
+    scene.look=LOOK_SUMMER;
+    v->visibility_valid=0;
+    wild_draw(&f,v,1);
+    assert(!draws);
+    v->visibility_valid=1;
+    v->dim[22]=16;
+    wild_draw(&f,v,1);
+    assert(!draws);
+    v->dim[22]=0;
+    wild_draw(&f,v,1);
+    assert(draws==1 && !a->arrive);
+    grove.breeze_page=2;
+    double px=0,py=0;
+    int cx,cy;
+    unsigned seed=grove_anchor(2,3,&cx,&cy);
+    for(int step=0;step<3;step++){
+        grove.clock=200+step*700;
+        grove.map[3][2]=(FirImpact){.active=step==2,.struck=grove.clock-65};
+        px=py=0;
+        wild_perch(v,a->from,1,&px,&py);
+        double wave=grove_phase(2,3,seed,step==2,65)-2.5;
+        assert(fabs(px+2.85*wave*28*28/(39*39))<.0001);
+        assert(fabs(py+.22*wave*28*28/(39*39))<.0001);
+        assert(fabs(px)>.001);
+    }
+    v->dim[32]=16;
+    px=py=0;
+    wild_perch(v,a->from,1,&px,&py);
+    assert(px==0 && py==0);
+    v->dim[32]=0;
+    wild_perch(v,(WildPoint){a->from.x,a->from.y,1},1,&px,&py);
+    assert(px==0 && py==0);
+    puts("Perch follows the shader through wind and recoil. Fog and roofs are stationary.");
+    m->cells[32]=222+16;
+    assert(wild_update(a,1) && a->arrive>1 && a->to.x/32==7);
+    assert(wild_update(a,a->arrive) && !a->arrive);
+    m->cells[57]|=0x8000;
+    assert(!wild_update(a,5000));
+    m->cells[57]=222+16;
+    units.count=1;
+    units.draws[0]=(UnitDraw){.body=1,.center_x=176+48,.y=16+70};
+    unit_frame[1][0]=1;
+    scene.frame[1]=(Frame){.w=64,.h=64,.name="art/unit/orc/farm.grp:0"};
+    assert(wild_update(a,5001) && a->to.roof);
+    assert(wild_update(a,a->arrive) && a->from.roof);
+    assert(wild_update(a,a->depart+1) && !a->arrive);
+    unsigned birds=0;
+    for(unsigned i=0;i<100000;i++)birds+=wild_species(86,wild_mix(i))==JAY;
+    assert(birds>900 && birds<1100);
+    assert(wild_species(222,151)==RABBIT && wild_species(222,283)==FOX);
+    assert(wild_species(192,67)==FROG && wild_species(86,1)==-1);
+    printf("Summer visibility, perch loss, roof and habitat checks passed (%u birds per 100000 rolls)\n",birds);
+}
+
+static void check_animal_motion(void){
+    prepare_wildlife();
+    static Placement pages[]={{5},{61},{62},{63},{64},{65},{66},{67},{68},{69},
+                              {71},{94},{95},{96},{97}};
+    Snowfield f={0};
+    scene.tile[333]=333;
+    scene.frame[333]=(Frame){2,15,"forest_333",pages};
+    scene.look=LOOK_ORIGINAL;
+    assert(!field_prepare(&f) && !f.wildlife);
+    scene.look=LOOK_SUMMER;
+    assert(field_prepare(&f) && f.wildlife==&scene.frame[333]);
+    assert(f.effects_page==68 && f.bank_page==70);
+    for(int kind=0;kind<4;kind++){
+        double previous=0;
+        for(int j=0;j<=1000;j++){
+            double d=wild_distance(kind,j/1000.);
+            assert(d>=previous-1e-10 && d<=1+1e-10);
+            previous=d;
+        }
+        assert(fabs(previous-1.)<1e-10);
+        for(int direction=0;direction<8;direction++){
+            int south=direction>0 && direction<4;
+            int profile=direction==0 || direction==4;
+            int diagonal=direction&1;
+            int vertical=direction==2 || direction==6;
+            Animal a={.heading=direction,.species=kind,.depart=3200};
+            WildPose idle=wild_cell(&f,&a,1500,0.,0);
+            assert(idle.page==1+(profile?67:vertical?96:97));
+            assert(idle.count==(diagonal?16:32));
+            assert(idle.flip==(direction>=3 && direction<=5));
+            assert(idle.row==(profile?8+kind*2:diagonal?8+kind*2+south:(south?8:0)+kind*2));
+            if(diagonal && kind!=JAY)continue;
+            a.arrive=4900;
+            for(int j=0;j<250;j++){
+                double u=j/250.;
+                WildPose run=wild_cell(&f,&a,3200+1700*u,u,1);
+                assert(run.page==1+(profile?71:vertical?(south?95:94):97));
+                assert(run.sample>=0 && run.sample<64 && run.count==64);
+                assert(run.row==(diagonal?4*south:4*kind));
+                assert(run.anchor>=47 && run.anchor<=75);
+            }
+        }
+    }
+    for(int dir=0;dir<8;dir++){
+        double angle=dir*3.14159265359/4;
+        assert(wild_bearing(lround(32*cos(angle)),lround(32*sin(angle)))==dir);
+    }
+    Animal turn={.heading=4,.turn=4,.depart=1000,.arrive=1980,.species=RABBIT};
+    for(int j=0;j<=3;j++){
+        double t=1000-j*WILD_TURN_MS;
+        assert(wild_facing(&turn,t)==4-j);
+        assert(wild_pose(&turn,t,0)==0);
+    }
+    assert(fabs(wild_distance(RABBIT,.5)-.5)<1e-10);
+    assert(wild_distance(RABBIT,.045)==0 && wild_distance(FROG,.115)==0);
+    assert(wild_anchor(RABBIT,0,.265)>69 && wild_anchor(RABBIT,0,.5)==60);
+    assert(wild_anchor(RABBIT,0,.765)>71 && wild_anchor(RABBIT,0,1)==60);
+    assert(wild_anchor(FROG,0,.5)>74 && wild_anchor(FROG,0,.9)==53);
+    /* Crossing a fog boundary suppresses the animal in midair too. */
+    memset(&fauna,0,sizeof(fauna));
+    fauna.match=units.match_generation;
+    fauna.count=1;fauna.scan=5000;
+    Animal *a=&fauna.list[0];
+    *a=(Animal){.from=wild_point(3,3,0),.to=wild_point(4,3,0),.species=RABBIT,.depart=100,.arrive=1080};
+    grove.clock=590;
+    TerrainView *v=&units.terrain;
+    memset(v->dim,0,sizeof(v->dim));
+    memset(v->dark,0,sizeof(v->dark));
+    v->dim[34]=16;
+    draws=0;
+    wild_draw(&f,v,0);
+    assert(!draws);
+    v->dim[34]=0;
+    wild_draw(&f,v,0);
+    assert(draws==1);
+    missing=1;
+    wild_draw(&f,v,0);
+    assert(draws==1);
+    missing=0;
+    scene.look=LOOK_ORIGINAL;
+    wild_draw(&f,v,0);
+    assert(draws==1);
+    puts("Wildlife bearings, turns, atlas bounds, two bounds, flight, fog and Original checks passed");
+}
 
 static void check_field(void){
     memset(&units,0,sizeof(units));
@@ -77,7 +258,7 @@ static void check_field(void){
     field_understory(&f,v);
     assert(draws==2);
     units.count=0;
-    scene.era=1;
+    scene.era=MAP_WINTER;scene.look=LOOK_WINTER;
     grove_reset();
     direct_scene.atlas=1;
     draws=0;
@@ -197,7 +378,7 @@ static void render(void){
 
 static void check_building_order(void){
     memset(&units,0,sizeof(units));
-    scene.era=1;
+    scene.era=MAP_WINTER;scene.look=LOOK_WINTER;
     scene.frame[86].poses=GROVE_POSES;
     grove_reset();
     TerrainView *v=&units.terrain;
@@ -259,10 +440,238 @@ static void check_worker_order(void){
     puts("Ground units, strike response, depth, fog and aircraft checks passed");
 }
 
+static void check_forest(const char *path){
+    uint16_t table[412];
+    FILE *f=fopen(path,"rb");
+    assert(f && fread(table,sizeof(table),1,f)==1 && fgetc(f)==EOF);
+    fclose(f);
+    assert(table[0]==10 && table[1]==41);
+    scene.era=0;
+    Snowfield field={.bank_page=1};
+    for(int look=LOOK_ORIGINAL;look<LOOK_COUNT;look++){
+        scene.look=look;
+        for(unsigned i=0;i<356;i++){
+            int id=art_tile(0xe000|(i+16));
+            assert(id>=0 && id<(art_base()==MAP_WINTER?363:356));
+            if(art_base()==MAP_FOREST)assert(id==(int)i);
+            if(!look)continue;
+            if(i>=284 && i<=317)assert(!field_bank(&field,id) && !field_ground(id));
+            if(i>=254 && i<=283)assert(field_bank(&field,id));
+            if(i<86 || i>125 || i==110)continue;
+            for(int j=0;j<9;j++){
+                int stump=table[2+(i-85)*10+j+1]==0x1019;
+                assert(stump==(j%3==1 && grove_removed_with_target(id,j/3-1)));
+            }
+        }
+    }
+    assert(art_tile(372)==-1 && art_tile(15)==-1);
+    scene.look=LOOK_ORIGINAL;
+    for(int era=1;era<MAP_BASES;era++){
+        scene.era=era;
+        assert(art_tile(300)==284 && !leafy_forest() && original_terrain());
+    }
+    puts("Forest map, shore, open water and all 351 harvest transitions passed in all four seasons");
+}
+
+static void check_summer_motion(void){
+    memset(&units,0,sizeof(units));
+    scene.era=0;
+    scene.look=LOOK_SUMMER;
+    direct_scene.motion=8;
+    TerrainView *v=&units.terrain;
+    v->cols=v->rows=v->visibility_valid=1;
+    Snowfield f={.effects_page=2};
+    /* Map cell zero has both blades and a butterfly. Start at negative
+       phase to exercise the loop boundary on the first gust. */
+    const int hz=144;
+    double previous=0;
+    unsigned seen=0;
+    for(int i=0;i<=12*hz;i++){
+        grove.clock=1000.*i/hz;
+        float weight;
+        unsigned pose=summer_pose(summer_phase(0,0,.42),&weight);
+        assert(pose<8 && weight>=0 && weight<1);
+        seen|=1u<<pose;
+        double sample=pose+(double)weight;
+        double step=sample-previous;
+        if(step<0)step+=8;
+        if(i)assert(fabs(step-1.16*8/(6.283185307179586*hz))<1e-6);
+        previous=sample;
+        grass_draws=wing_draws=0;
+        field_debris(&f,v,0,222);
+        assert(grass_draws==1 && wing_draws==1 && motion_mode==0);
+        assert(fabs(grass_sway-sin(summer_phase(0,0,.29)))<1e-6);
+    }
+    assert(seen==255);
+    float held=grass_sway;
+    field_debris(&f,v,0,222);
+    assert(grass_sway==held);
+    v->dim[0]=16;
+    grass_draws=wing_draws=draws=0;
+    field_debris(&f,v,0,222);
+    assert(draws==1 && !grass_draws && !wing_draws && motion_mode==0);
+    puts("Summer pose interpolation, grass, wings and fog checks passed");
+}
+
+/* Forest, Iceland, Wasteland and Swamp use different variants of the
+   edge tiles. Exercise every native slot in each selectable view. */
+static void check_native_maps(const char *paths[]){
+    int checks=0;
+    for(scene.era=0;scene.era<MAP_BASES;scene.era++){
+        uint16_t table[412];
+        FILE *f=fopen(paths[scene.era],"rb");
+        assert(f);
+        size_t n=fread(table,sizeof(*table),412,f);
+        assert(fgetc(f)==EOF && table[0]==10 && n==2+table[1]*10);
+        fclose(f);
+        for(scene.look=0;scene.look<LOOK_COUNT;scene.look++){
+            for(unsigned i=0;i<terrain_counts[scene.era];i++){
+                int id=art_tile(0xf800|(i+16));
+                assert(id>=0 && id<terrain_counts[art_base()]);
+                if(art_base()==scene.era)assert(id==(int)i);
+                if(!scene.look)continue;
+                int standing=i>=86 && i<85+table[1] && i!=110;
+                assert(standing==(id>=86 && id<=(leafy_forest()?125:120) && id!=110));
+                if(!standing)continue;
+                for(int j=0;j<9;j++){
+                    int stump=table[2+(i-85)*10+j+1]==0x1019;
+                    assert(stump==(j%3==1 && grove_removed_with_target(id,j/3-1)));
+                    checks++;
+                }
+            }
+            assert(art_tile(15)==-1 && art_tile(16+terrain_counts[scene.era])==-1);
+        }
+    }
+    printf("%d native harvest transitions verified across all custom views\n",checks);
+}
+
+static void check_short_canopy(void){
+    prepare_wildlife();
+    MinimapView *m=&units.minimap;
+    m->side=MAP_SIDE_LIMIT;
+    for(int i=0;i<MAP_SIDE_LIMIT*MAP_SIDE_LIMIT;i++)m->cells[i]=86+16;
+    scene.look=LOOK_SUMMER_SHORT;
+    int pairs=0,overlap=0,layouts[8]={0};
+    for(int y=0;y<MAP_SIDE_LIMIT;y++)for(int x=0;x<MAP_SIDE_LIMIT;x++){
+        int cx,cy,tx,ty;
+        unsigned seed=grove_anchor(x,y,&cx,&cy);
+        int pair=grove_pair(seed),shape=((seed>>8)&3)+4*pair;
+        int heights[]={32,29,30,27,26,27,25,27};
+        layouts[shape]++;
+        pairs+=pair;
+        assert(cx/32==x && cy+2<=32*(y+1) && cy+2-heights[shape]>=32*y);
+        WildPoint p=wild_point(x,y,1);
+        assert(p.x/32==x && (p.y+perch_height())/32==y);
+        if(x>0 && x<MAP_SIDE_LIMIT-1 && abs(cx-32*x-16)>3){
+            int j=y*MAP_SIDE_LIMIT+x+(cx>32*x+16?1:-1);
+            m->cells[j]=0x8000|(86+16);
+            assert(grove_anchor(x,y,&tx,&ty)==seed && abs(tx-32*x-16)<=3 && ty==cy);
+            m->cells[j]=222+16;
+            int ax,ay;
+            assert(grove_anchor(x,y,&ax,&ay)==seed && ax==tx && ay==ty);
+            m->cells[j]=86+16;
+            overlap++;
+        }
+    }
+    for(int i=0;i<8;i++)assert(layouts[i]>0);
+    assert(pairs>3500 && pairs<4500 && overlap>5000);
+    printf("Short canopy uses eight layouts including %d pairs across 16384 tiles. Boundaries, perches and interior offsets passed.\n",pairs);
+}
+
+static void check_placement_guide(void){
+    scene.tile_count=363;scene.frame[86].poses=GROVE_POSES;
+    TerrainView v={.rows=10,.cols=10,.visibility_valid=1};
+    GameplayHud hud={0};
+    PlacementGuide g;
+    for(unsigned i=0;i<100;i++)v.ids[i]=16+232;
+    hud.placement.x=176+3*32;hud.placement.y=16+3*32;
+    for(scene.era=0;scene.era<MAP_BASES;scene.era++){
+        for(scene.look=LOOK_SPRING;scene.look<LOOK_COUNT;scene.look++){
+            for(int w=1;w<=4;w++)for(int h=1;h<=4;h++){
+                hud.placement.cols=w;
+                hud.placement.rows=h;
+                assert(!placement_guide(&g,&v,&hud));
+                int i=30+3+w+1;
+                v.ids[i]=16+86;
+                if(scene.look==LOOK_SUMMER_SHORT || scene.look==LOOK_WINTER_SHORT){
+                    assert(!placement_guide(&g,&v,&hud));
+                    v.ids[i]=16+232;
+                    continue;
+                }
+                assert(placement_guide(&g,&v,&hud));
+                assert(g.cells[2][w+2].visible && !g.cells[2][w+2].tree);
+                assert(g.cells[2][w+3].edges==15 && g.cells[2][w+3].tree);
+                v.ids[i-1]=16+86;
+                assert(placement_guide(&g,&v,&hud));
+                assert(g.cells[2][w+3].edges==(15^GUIDE_LEFT));
+                assert(g.cells[2][w+2].edges==(15^GUIDE_RIGHT));
+                v.dim[i-1]=1;
+                assert(placement_guide(&g,&v,&hud));
+                assert(!g.cells[2][w+2].visible && g.cells[2][w+3].edges==(15^GUIDE_LEFT));
+                v.dark[i]=16;
+                assert(!placement_guide(&g,&v,&hud));
+                v.dim[i-1]=v.dark[i]=0;
+                v.ids[i]=v.ids[i-1]=16+110;
+                assert(!placement_guide(&g,&v,&hud));
+                v.ids[i]=v.ids[i-1]=16+232;
+            }
+        }
+    }
+    scene.era=MAP_WINTER;scene.look=LOOK_SUMMER;
+    v.ids[0]=16+86;
+    hud.placement.x=176-32;hud.placement.y=16-32;
+    assert(placement_guide(&g,&v,&hud));
+    assert(!g.cells[2][2].visible && g.cells[3][3].edges==(GUIDE_BOTTOM|GUIDE_RIGHT));
+    hud.placement.x+=1;assert(!placement_guide(&g,&v,&hud));
+    hud.placement.x-=1;
+    v.visibility_valid=0;assert(!placement_guide(&g,&v,&hud));
+    v.visibility_valid=1;
+    scene.look=LOOK_ORIGINAL;
+    for(int era=0;era<MAP_BASES;era++){
+        scene.era=era;
+        assert(!placement_guide(&g,&v,&hud));
+    }
+    scene.era=MAP_WINTER;
+    scene.look=LOOK_WINTER;
+    hud.placement.cols=0;assert(!placement_guide(&g,&v,&hud));
+    hud.placement.cols=5;assert(!placement_guide(&g,&v,&hud));
+    puts("Placement data checks passed for all 16 footprint dimensions, map edges, gaps, fog and inactive cursors");
+}
+
+static void check_flag_clock(void){
+    assert(summer_flag("art/unit/human/tower.grp:0"));
+    assert(summer_flag("art/unit/orc/thall.grp:0"));
+    assert(summer_flag("art/unit/orc/black.grp:0"));
+    assert(!summer_flag("art/unit/human/black.grp:0"));
+    assert(!summer_flag("art/unit/human/farm.grp:0"));
+    assert(!summer_flag("art/unit/orc/ship1.grp:0"));
+    assert(!summer_flag("art/unit/orc/thall.grp:1"));
+    for(int hz=30;hz<=144;hz+=6){
+        double previous=0;
+        for(int i=0;i<5*hz;i++){
+            grove.clock=i*1000./hz;
+            assert(summer_building_phase(1,2,0)==summer_phase(1,2,.42));
+            float weight;
+            double sample=summer_pose(summer_building_phase(1,2,1),&weight);
+            sample+=weight;
+            double step=sample-previous;
+            if(step<0)step+=8;
+            if(i)assert(fabs(step-1000./(124*hz))<1e-6);
+            previous=sample;
+        }
+    }
+    puts("Cloth follows the Winter interval with smooth wrap. Field and crane speed unchanged");
+}
+
 int main(int argc,char **argv){
-    if(argc==2)check_transitions(argv[1]);
+    if(argc>=2)check_transitions(argv[1]);
+    if(argc>=3)check_forest(argv[2]);
+    if(argc==5){
+        const char *tables[]={argv[2],argv[1],argv[3],argv[4]};
+        check_native_maps(tables);
+    }
     static Placement p[GROVE_POSES];
-    scene.era=1;
+    scene.era=MAP_WINTER;scene.look=LOOK_WINTER;
     scene.tile_count=121;
     for(int i=86;i<=120;i++){
         scene.tile[i]=i;
@@ -333,15 +742,21 @@ int main(int argc,char **argv){
     missing=1;
     assert(!grove_prepare(v));
     missing=0;
-    scene.era=0;
+    scene.era=MAP_FOREST;scene.look=LOOK_ORIGINAL;
     grove_reset();
     assert(!grove_prepare(v));
-    scene.era=1;
+    scene.era=MAP_WINTER;scene.look=LOOK_WINTER;
     scene.frame[86].poses=1;
     grove_reset();
     assert(!grove_prepare(v));
     puts("Winter impact checks passed");
+    check_placement_guide();
+    check_flag_clock();
     check_field();
     check_building_order();
     check_worker_order();
+    check_summer_motion();
+    check_wildlife();
+    check_animal_motion();
+    check_short_canopy();
 }

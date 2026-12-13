@@ -77,9 +77,14 @@ COMPAT_VARYING vec4 TEX0;
 uniform sampler2D WorldLand, WorldUnits, WorldArt, WorldMasks, OrcSidebar;
 uniform int WorldReady, DirectPass;
 uniform vec4 DirectRect, DirectAtlas;
+#ifndef D3D9_SHADER
+// Positive z selects another building pose. Negative z animates ground details.
+uniform vec4 DirectMotion;
+#endif
 uniform int DirectCommand;
 uniform vec4 GameplayMinimap;
 uniform vec2 GameplayView;
+uniform vec4 BuildGuide;
 uniform vec4 NativeDialog;
 uniform int DialogFaction;
 uniform sampler2D DialogArt, DialogMap;
@@ -148,6 +153,16 @@ vec3 forestWater(vec2 pos){
     float tips=smoothstep(.10,.73,swell.r)*(.24+.76*smoothstep(.08,.42,drift+fine*.35));
     water+=(polar?vec3(.74,.85,.91):vec3(.75,.80,.65))*tips;
 
+    if(WaterTileset==4)
+        water+=vec3(.004,.075,.22)*(.57+swell.b+.28*fine);
+#ifndef D3D9_SHADER
+    if(WaterTileset==4 && DirectPass==3 && DirectMotion.x>0.){
+        // The upper 600 pixels of the Summer detail page hold the sea.
+        vec2 flow=fract(wind/364.+vec2(-t,2.*t)+.04*vec2(drift,fine));
+        vec2 uv=worldUV(vec4(0.,0.,DirectMotion.x,0.),.12+119.76*flow);
+        water=mix(water,COMPAT_TEXTURE(WorldArt,uv).rgb,.31);
+    }
+#endif
     return water;
 }
 
@@ -189,28 +204,66 @@ vec3 shipWater(vec3 sea,vec2 pos){
     return sea;
 }
 
+// Continue the packed distance field past a coastal tile. Sample the facing
+// edge of the actual adjacent map cell, never its physical atlas neighbor.
+float shoreDistance(vec2 tile,vec2 local,vec2 stepTile,float edge){
+    vec2 nextTile=tile+stepTile;
+    if(edge>=9. || any(lessThan(nextTile,vec2(0.))) || any(greaterThanEqual(nextTile,GameplayView)))return 1.;
+    vec2 cell=floor(COMPAT_TEXTURE(WorldLand,(nextTile+.5)/InputSize).rg*255.+.5);
+    if(cell.g<1.)return 1.;
+    vec2 base=32.*vec2(mod(cell.r,8.),floor(cell.r/8.));
+    vec2 sampleAt=clamp(local-32.*stepTile,vec2(.101),vec2(31.899));
+    vec2 uv=worldUV(vec4(base,cell.g,0.),sampleAt);
+    float alpha=COMPAT_TEXTURE(WorldArt,uv).a;
+    return (alpha>.952?.016:alpha)+edge*(7.25/255.);
+}
+
 vec4 worldLayer(vec4 entry,vec2 within,bool terrain) {
+    // WATER_ORIGINAL. The RGB is the stock painting. Forest alpha stores
+    // shore distances even on Original pages, never transparency or waves.
+    bool original=WaterTileset<0;
     float flags=mod(entry.a,16.0);
     vec2 uv=worldUV(entry,within);
     if(flags>=8.0)within.x=1.0-within.x;
     // Clamp the mask at each terrain sample as well as the colour.
     // Otherwise bilinear filtering picks up water in the next atlas cell.
-    if(terrain && WaterTileset==1)uv+=(clamp(within,vec2(.101),vec2(.899))-within)/2048.;
+    if(terrain && (original || WaterTileset==1 || WaterTileset==4))uv+=(clamp(within,vec2(.101),vec2(.899))-within)/2048.;
     vec2 masks=COMPAT_TEXTURE(WorldMasks,uv).rg;
     // Keep water movement within the current native texel and its page.
     vec2 ripple=vec2(sin(WorldTime*2.5+entry.g*.45),cos(WorldTime*2.0+entry.r*.47));
     vec2 warped=clamp(within+ripple*.32*masks.g,vec2(.101),vec2(.899));
     vec2 sampleUV=uv+(warped-within)/2048.0;
-    if(terrain && WaterTileset==1)sampleUV=uv;
+    if(original || (terrain && (WaterTileset==1 || WaterTileset==4)))sampleUV=uv;
     vec4 art=COMPAT_TEXTURE(WorldArt,sampleUV);
     // Coastal masks also cover dry banks. Restrict the pass to blue water ink.
     float waterInk=art.b-max(art.r,art.g);
-    if(terrain && art.a<.952){
+    if(terrain && original){
+        art.a=1.;
+    }else if(terrain && art.a<.952){
         // The packed forest alpha marks the coast. Use it only for coverage
         // at the land edge; every fully wet pixel uses the same ocean material.
         // Winter stores open water coverage, excluding frost and moving foam.
         float wet=WaterTileset==1?smoothstep(.02,.92,art.a):smoothstep(4./255.,9./255.,art.a);
-        if(wet>0.)art.rgb=mix(art.rgb,shipWater(forestWater(TEX0.xy*TextureSize),TEX0.xy*TextureSize),wet);
+        if(wet>0.){
+            vec2 pos=TEX0.xy*TextureSize;
+            vec3 sea=forestWater(pos);
+            if(WaterTileset==4){
+                // Forest alpha stores distance to dry pixels in native texels.
+                float distanceToLand=art.a;
+                if(DirectPass==3){
+                    vec2 grid=pos-vec2(176.,16.);
+                    vec2 tile=floor(grid/32.),local=mod(grid,32.);
+                    vec2 edge=min(local,32.-local);
+                    vec2 side=sign(local-16.);
+                    distanceToLand=min(distanceToLand,shoreDistance(tile,local,vec2(side.x,0.),edge.x));
+                    distanceToLand=min(distanceToLand,shoreDistance(tile,local,vec2(0.,side.y),edge.y));
+                }
+                float nearBank=1.-smoothstep(.035,.255,distanceToLand);
+                sea+=nearBank*vec3(.025,.245,.15);
+                wet=smoothstep(.018,.066,art.a);
+            }
+            art.rgb=mix(art.rgb,shipWater(sea,pos),wet);
+        }
         art.a=1.;
     }else if(terrain && masks.g>0.0 && waterInk>.035){
         // Terrain slots and tiles start on a 32 texel grid. This phase joins
@@ -312,6 +365,14 @@ void drawScene(out vec4 pixel)
         pixel=vec4(COMPAT_TEXTURE(HumanSidebar,hudUV).rgb,1.0);
         return;
     }
+    // Resolve fallback terrain once. Both sprite paths share this sample,
+    // keeping the legacy pixel shader within its register budget.
+    vec4 land=vec4(0.);
+    vec3 ground=COMPAT_TEXTURE(Texture,TEX0.xy).rgb;
+    if(WorldReady!=0 && FootmanEnabled!=0){
+        land=floor(COMPAT_TEXTURE(WorldLand,(floor(pos)+.5)/InputSize)*255.0+.5);
+        if(land.b>0.0)ground=worldLayer(land,fract(pos),true).rgb;
+    }
     if (FootmanEnabled != 0 && entry.r > 0.0 && entry.r < 255.0) {
         float variant = entry.r-1.0;
         float frame = floor(variant*0.5);
@@ -321,11 +382,6 @@ void drawScene(out vec4 pixel)
         vec4 art=COMPAT_TEXTURE(FootmanArt,atlasUV);
         float mask=COMPAT_TEXTURE(FootmanTeam,atlasUV).r;
         vec3 rgb=mix(art.rgb,ownerColor(entry.a,mask),smoothstep(.025,.18,mask));
-        vec3 ground=COMPAT_TEXTURE(Texture,TEX0.xy).rgb;
-        if(WorldReady!=0){
-            vec4 land=floor(COMPAT_TEXTURE(WorldLand,(floor(pos)+.5)/InputSize)*255.0+.5);
-            if(land.b>0.0)ground=worldLayer(land,fract(pos),true).rgb;
-        }
         vec3 composite=mix(ground,rgb,art.a);
         if(WorldReady!=0){
             vec4 charm=floor(COMPAT_TEXTURE(WorldCharms,(floor(pos)+.5)/InputSize)*255.0+.5);
@@ -336,7 +392,6 @@ void drawScene(out vec4 pixel)
     }
     if (WorldReady!=0 && FootmanEnabled!=0) {
         vec2 address=(floor(pos)+.5)/InputSize;
-        vec4 land=floor(COMPAT_TEXTURE(WorldLand,address)*255.0+.5);
         vec4 unit=unitPlacement(floor(COMPAT_TEXTURE(WorldUnits,(floor(pos)+.5)/unitMapSize())*255.0+.5),floor(pos));
         if(unit.b==255.0){pixel=vec4(COMPAT_TEXTURE(OrcSidebar,sidebarUV(pos)).rgb,1.0);return;}
         vec4 charm=floor(COMPAT_TEXTURE(WorldCharms,address)*255.0+.5);
@@ -350,11 +405,11 @@ void drawScene(out vec4 pixel)
             bool fire=mod(floor(charm.a/64.0),2.0)>0.5;
             // The native framebuffer already contains the opaque classic funnel here.
             bool whirlwindInk=mod(floor(charm.a/16.0),4.0)>2.5;
-            if(land.b>0.0 && (!fire || whirlwindInk || unit.b>0.0 || land.a<128.0))back=worldLayer(land,fract(pos),true).rgb;
+            if(land.b>0.0 && (!fire || whirlwindInk || unit.b>0.0 || land.a<128.0))back=ground;
             if(unit.b>0.0){
                 vec2 uv=worldUV(unit,fract(pos));
                 float wake=mod(floor(unit.a/64.0),2.0)>.5?COMPAT_TEXTURE(WorldMasks,uv).b:0.0;
-                if(wake>.49){
+                if(WaterTileset>=0 && wake>.49){
                     vec4 foam=shipWake(wake,pos);
                     back=mix(back,foam.rgb,foam.a);
                 }
@@ -423,6 +478,40 @@ bool gameplayMask(float mask,vec2 local){
     float byteValue=lane<1.?bytes.r:lane<2.?bytes.g:lane<3.?bytes.b:bytes.a;
     return mod(floor(byteValue/exp2(mod(bit,8.))),2.)>.5;
 }
+// Interpolate coverage and covered color together so transparent texels
+// never darken outlines. Both poses already carry their owner colors.
+vec4 blendPoses(vec4 a,vec4 b,float f){
+    float alpha=mix(a.a,b.a,f);
+    return vec4(mix(a.rgb*a.a,b.rgb*b.a,f)/max(.00001,alpha),alpha);
+}
+
+// Distance outside the actual build rectangle in native map pixels.
+float buildGap(vec2 pt){
+    vec2 beyond=abs(pt-BuildGuide.xy-.5*BuildGuide.zw)-.5*BuildGuide.zw;
+    return max(beyond.x,beyond.y);
+}
+
+// Draw only the exposed forest boundary. Keep the gold ticks on the tree
+// side of the edge so the neighboring ground and footprint stay clear.
+vec4 guideInk(vec2 pt){
+    vec2 tile=floor(TEX0.xy/32.);
+    float edges=floor(COMPAT_TEXTURE(WorldLand,(DirectAtlas.xy+tile+.5)/InputSize).g*255.+.5);
+    if(edges<.5)discard;
+    vec2 local=mod(TEX0.xy,32.);
+    vec2 sides=min(local,32.-local);
+    vec4 bits=mod(floor(edges/vec4(1.,2.,4.,8.)),2.);
+    vec4 dist=vec4(local,32.-local)+64.*(1.-bits);
+    float side=min(dist.x,dist.z),cap=min(dist.y,dist.w);
+    float rim=min(side,cap);
+    float tick=1.-smoothstep(.52,.90,side<cap?sides.y:sides.x);
+    float width=1.05+tick*1.45;
+    if(rim>=width+1.)discard;
+    float fade=1.-smoothstep(32.,64.,buildGap(pt));
+    vec3 shade=vec3(.065,.048,.022);
+    float gold=1.-smoothstep(width-.20,width+.15,rim);
+    return vec4(mix(shade,vec3(1.,.79,.29),gold),.95*fade*(1.-smoothstep(width+.32,width+1.,rim)));
+}
+
 void main(){
     if(DirectPass==13){
         vec2 edge=min(TEX0.xy,DirectRect.zw-TEX0.xy);
@@ -437,6 +526,7 @@ void main(){
     if(DirectPass==12){
         vec2 pt=DirectRect.xy+TEX0.xy;
         if(any(lessThan(pt,vec2(176.,16.))) || any(greaterThanEqual(pt,InputSize-16.)))discard;
+        if(DirectAtlas.w>.5){FragColor=guideInk(pt);return;}
         if(mod(floor(TEX0.x)+floor(TEX0.y),2.)<1.)discard;
         FragColor=vec4(COMPAT_TEXTURE(CombatPalette,vec2(DirectAtlas.x+.5,.5)/256.).rgb,.8);return;
     }
@@ -577,14 +667,43 @@ void main(){
             vec2 posB=clamp(localFir+delta*(1.-f),vec2(.12),limit);
             vec4 firA=COMPAT_TEXTURE(WorldArt,worldUV(vec4(base,DirectAtlas.z,0.),posA));
             vec4 firB=COMPAT_TEXTURE(WorldArt,worldUV(vec4(nextPose,DirectAtlas.z,0.),posB));
-            art.a=mix(firA.a,firB.a,f);
-            art.rgb=mix(firA.rgb*firA.a,firB.rgb*firB.a,f)/max(.00001,art.a);
+            art=blendPoses(firA,firB,f);
+            // Only the moving, visible crown has this branch. Keep the tree
+            // rooted, and soften overhangs nearest the proposed building.
+            if(BuildGuide.z>0. && !dim){
+                vec2 root=floor((DirectRect.xy+vec2(24.,45.)-vec2(176.,16.))/32.);
+                vec2 outside=abs(grid-32.*root-16.)-16.;
+                float overhang=smoothstep(-3.,4.,max(outside.x,outside.y));
+                art.a*=1.-.76*overhang*(1.-smoothstep(12.,60.,buildGap(pt)));
+            }
+#ifndef D3D9_SHADER
+        }else if(DirectMotion.z<0.){
+            vec2 pos=TEX0.xy;
+            if(DirectMotion.z== -1.){
+                // Match the painted blades' phase (0.022 radians per HD pixel).
+                float angle=pos.x*.11;
+                float sway=dot(DirectMotion.xy,vec2(cos(angle),sin(angle)));
+                pos.x-=.27*max(0.,18.2-pos.y)*sway;
+            }else{
+                // Fold the two wings about the body in the center of the card.
+                pos.x=16.1+(pos.x-16.1)*DirectMotion.x;
+            }
+            vec2 uv=worldUV(vec4(DirectAtlas.xyz,0.),clamp(pos,vec2(.11),vec2(31.89)));
+            art=COMPAT_TEXTURE(WorldArt,uv);
+#endif
         }else{
             vec2 uv=floor(TEX0.xy);
             if(mod(DirectAtlas.a,16.)>=8.)uv.x=DirectRect.z-1.-uv.x;
             vec4 entry=vec4(DirectAtlas.xy+uv,DirectAtlas.zw);
             art=worldLayer(entry,fract(TEX0.xy),false);
-            if(DirectAtlas.a>=64.){
+#ifndef D3D9_SHADER
+            if(DirectMotion.z>0.){
+                vec4 nextEntry=vec4(DirectMotion.xy+uv,DirectMotion.z,DirectAtlas.w);
+                vec4 nextArt=worldLayer(nextEntry,fract(TEX0.xy),false);
+                art=blendPoses(art,nextArt,DirectMotion.w);
+            }
+#endif
+            if(WaterTileset>=0 && DirectAtlas.a>=64.){
                 vec2 atlasUV=worldUV(entry,fract(TEX0.xy));
                 float mask=COMPAT_TEXTURE(WorldMasks,atlasUV).b;
                 if(mask>.49){
@@ -595,6 +714,17 @@ void main(){
                 }
             }
         }
+#ifndef D3D9_SHADER
+        // Both native coast tiles and cutout bank overlays use map UVs.
+        if(WaterTileset==4 && DirectMotion.x>0. && (DirectPass==3 || DirectMotion.w<0.)){
+            float soil=smoothstep(.03,.13,art.r-art.g)*smoothstep(.01,.12,art.g-art.b);
+            if(soil>0.){
+                vec2 mapUV=fract((pt+GameplayMinimap.yz*32.)/147.);
+                vec2 dirt=worldUV(vec4(124.,0.,DirectMotion.x,0.),.12+119.76*mapUV);
+                art.rgb=mix(art.rgb,COMPAT_TEXTURE(WorldArt,dirt).rgb,soil*.48);
+            }
+        }
+#endif
         if(dim)art.rgb*=.5;
         if(PausedGrayscale!=0)art.rgb=vec3(dot(art.rgb,vec3(.30,.59,.11)));
         FragColor=art;return;

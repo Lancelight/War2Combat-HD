@@ -22,21 +22,36 @@ try {
         $ready = [Threading.EventWaitHandle]::OpenExisting("Local\War2Combat.Update.$GamePid")
     }
     if (![IO.File]::Exists((Join-Path $folder 'Warcraft II BNE.exe'))) { throw 'Select the Combat folder containing Warcraft II BNE.exe.' }
-    if (Test-Path -LiteralPath (Join-Path $folder 'Graphics/Beta.txt')) {
-        throw 'Use the separate beta release download to update this folder.'
+    $marker = Join-Path $folder 'Graphics/Beta.txt'
+    $pattern = '^2\.\d{1,5}\.\d{1,5}$'
+    if (![IO.File]::Exists($marker)) { throw 'Choose an existing War2Combat 2.x beta installation.' }
+    $installed = Get-Content -LiteralPath $marker -TotalCount 1
+    if (!$installed -or $installed -notmatch $pattern -or (!$manual -and $installed -cne $InstalledVersion)) {
+        throw 'Unrecognized beta version. Check the game folder.'
     }
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $repo = 'Lancelight/War2Combat-HD'
-    $endpoint = if ($manual) { 'latest' } else { "tags/v$Version" }
-    $release = Invoke-RestMethod "https://api.github.com/repos/$repo/releases/$endpoint" -Headers @{'User-Agent'='War2Combat Remaster'}
-    $tag = $release.tag_name
-    if ($tag -notmatch '^v\d{1,5}\.\d{1,5}\.\d{1,5}$' -or (!$manual -and $tag -cne "v$Version") -or $release.draft -or $release.prerelease) { throw 'Release unavailable.' }
-    $name = 'War2Combat-Remaster-Setup.exe'
+    if ($manual) {
+        $feed = (New-Object Net.WebClient).DownloadString("https://raw.githubusercontent.com/$repo/refs/heads/beta/2.0/update.txt")
+        $Version = ($feed -split "\r?\n",2)[0]
+    }
+    if ($Version -notmatch $pattern) { throw 'Invalid beta update feed.' }
+    if ([version]$Version -le [version]$installed) {
+        if (!$manual) { throw 'No newer beta available.' }
+        Write-Host "War2Combat $installed Beta is up to date."
+        exit 0
+    }
+    $tag = "v$Version"
+    $release = Invoke-RestMethod "https://api.github.com/repos/$repo/releases/tags/$tag" -Headers @{'User-Agent'='War2Combat Remaster Beta'}
+    if ($release.tag_name -cne $tag -or $release.draft -ne $false -or $release.prerelease -ne $true) {
+        throw 'Published beta release unavailable.'
+    }
+    $name = "War2Combat-$Version-Setup.exe"
     $renderer = Join-Path $folder 'ddraw.dll'
     if ([IO.File]::Exists($renderer)) {
         $baseLabel = 'base-sha256:' + (Get-FileHash -LiteralPath $renderer).Hash
         foreach ($candidate in $release.assets) {
-            if ($candidate.label -eq $baseLabel -and $candidate.name -cmatch '^War2Combat-Remaster-Update-from-\d+\.\d+\.\d+\.exe$') {
+            if ($candidate.label -eq $baseLabel -and $candidate.name -ceq "War2Combat-Remaster-Update-from-$installed.exe") {
                 $name = $candidate.name
                 break
             }
@@ -58,6 +73,8 @@ try {
     }
     $setup = Start-Process -FilePath $file -ArgumentList "/S /D=$folder" -Wait -PassThru
     if ($setup.ExitCode -ne 0) { throw 'Setup failed. Run the mod installer to see the installation details.' }
+    if ((Get-Content -LiteralPath $marker -TotalCount 1) -cne $Version) { throw 'The beta version did not change as expected.' }
+    Write-Host "Installed War2Combat $Version Beta."
     if (!$manual) { Start-Process -FilePath (Join-Path $folder 'Warcraft II BNE.exe') -WorkingDirectory $folder }
 } catch {
     Write-Host $_.Exception.Message

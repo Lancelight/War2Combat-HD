@@ -915,7 +915,7 @@ index 87c6b1e..c10e3a3 100644
              glActiveTexture(GL_TEXTURE0);
              glBindTexture(GL_TEXTURE_2D, g_ogl.frame_buffer_tex_id);
  
-@@ -803,9 +916,20 @@ static void ogl_render()
+@@ -803,9 +916,28 @@ static void ogl_render()
              if (g_ogl.frame_count_uni_loc != -1)
                  glUniform1i(g_ogl.frame_count_uni_loc, frames++);
  
@@ -925,9 +925,17 @@ index 87c6b1e..c10e3a3 100644
 +                world_draw_gameplay();
 +                glBindTexture(GL_TEXTURE_2D,g_ogl.frame_buffer_tex_id);
 +                world_overlay_dialog();
-+            }else if(gameplay_background && remastered && frame_snapshot && sprite_match_modal()){
-+                if(!background_saved)background_saved=output_paused_background(TRUE);
-+                if(background_saved && world_overlay_dialog())output_paused_background(FALSE);
++            }else if(gameplay_background && frame_snapshot && sprite_match_modal()){
++                if(remastered){
++                    if(world_refresh_paused_terrain()){
++                        glBindTexture(GL_TEXTURE_2D,g_ogl.frame_buffer_tex_id);
++                        background_saved=output_paused_background(TRUE);
++                        world_overlay_dialog();
++                    }else{
++                        if(!background_saved)background_saved=output_paused_background(TRUE);
++                        if(background_saved && world_overlay_dialog())output_paused_background(FALSE);
++                    }
++                }else if(!background_saved)gameplay_background=FALSE;
 +            }else gameplay_background=FALSE;
              glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, 0);
 +            world_draw_direct(remastered && frame_snapshot);world_winter_button(remastered && !gameplay);
@@ -936,7 +944,7 @@ index 87c6b1e..c10e3a3 100644
          }
          else if (g_oglu_got_version3 && g_ogl.main_program)
          {
-@@ -823,10 +947,12 @@ static void ogl_render()
+@@ -823,10 +955,12 @@ static void ogl_render()
              glEnd();
          }
  

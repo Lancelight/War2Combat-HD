@@ -16,6 +16,7 @@ try {
     if ((Test-Path -LiteralPath (Join-Path $target 'WorldHD/live-switch')) -and !(Test-Path -LiteralPath (Join-Path $target 'Graphics/Beta.txt'))) {
         throw 'This folder already contains Remaster. Choose a separate Combat copy for the beta.'
     }
+    $betaUpgrade = [IO.File]::Exists((Join-Path $target 'Graphics/Beta.txt'))
     $first = $false
     $sessionLock = [Threading.Mutex]::new($false, 'Local\War2Combat-HD-Setup', [ref]$first)
     if (!$first) { throw 'Another Remaster setup is running. Wait for it to finish and try again.' }
@@ -53,6 +54,8 @@ try {
         $from = Join-Path $payload $name
         $to = Join-Path $target $name
         if ((Get-FileHash -LiteralPath $from).Hash -ne $hash) { throw "Extract the zip again. Integrity check failed for $name" }
+        # Retain local display, hotkey and cursor preferences on a beta upgrade.
+        if ($betaUpgrade -and $name -in @('ddraw.ini','Warcraft II BNE.ini','plugin/HardwareCursor.ini') -and [IO.File]::Exists($to)) { continue }
         if ($version -eq '4.6' -and $name -eq 'Warcraft II BNE.ini') { continue }
         if ($name -eq 'Warcraft II Config.exe') {
             if ($version -ne '5.0' -or ![IO.File]::Exists($to)) { continue }

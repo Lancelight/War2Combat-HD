@@ -1,4 +1,6 @@
 #include "world.h"
+#include "forest.h"
+#include "terrain_sprites.h"
 #include "d3d9_scene.h"
 #include "lodepng.h"
 #include <stdint.h>
@@ -24,7 +26,7 @@ typedef unsigned char Byte;
 typedef struct {uint16_t page; Byte x,y;} Placement;
 typedef struct {Byte key[4],x,y;} Anchor;
 typedef struct {
-    Byte kind,anchor_count,group,submerged,surface_ship,foreground,roof_overlay,whirlwind,charm,anchors_indexed,click_marker;
+    Byte kind,anchor_count,group,submerged,surface_ship,foreground,roof_overlay,whirlwind,charm,anchors_indexed,click_marker,cloth;
     unsigned w,h,poses;
     Placement *placements;
     Anchor anchor[MAX_ANCHORS];
@@ -55,7 +57,7 @@ static struct {
     unsigned char palettes[4][768];
     GLint time_uniform,water_tileset_uniform,gray_uniform,dialog_uniform;
     Byte *dialog_screen;
-    int original_winter;
+    int look;
     int dialog_id,dialog_x,dialog_y,dialog_w,dialog_h,dialog_cached,animated_poses;
     DWORD pose_tick;
     int grayscale;
@@ -67,7 +69,7 @@ static int unit_table_rows;
 static UnitBatch units;
 static int commands_indexed;
 static struct {
-    int enabled, active, catalog_ready;
+    int enabled, active, catalog_ready, terrain_changed;
     unsigned match_generation;
     MinimapView previous_map;
     unsigned previous_cols,previous_rows,terrain_cols,terrain_rows;
@@ -77,11 +79,11 @@ static struct {
     uint32_t tile[MAP_SIDE_LIMIT*MAP_SIDE_LIMIT];
     uint32_t map_pixels[MAP_SIDE_LIMIT*MAP_SIDE_LIMIT],tile_colors[500];
     int portrait[256];
-    GLint map_uniform,view_uniform;
+    GLint map_uniform,view_uniform,guide_uniform;
 } gameplay;
 static struct {
     int enabled, active, command;
-    GLint pass, rect, atlas;
+    GLint pass, rect, atlas, motion;
     Byte *previous_screen;
     UnitBatch previous;
     int previous_era;
@@ -91,7 +93,6 @@ static int unit_frame[DRAW_TYPES][BODY_FRAMES];
 void world_snapshot_units(void){sprite_units_snapshot(&units);}
 int world_has_unit_commands(void){return units.valid && scene.ready;}
 
-static const char *folders[]={"common","forest","winter","swamp","xswamp"};
 static const Byte probes[BASE_PROBES][2]={{2,3},{14,9},{22,24},{3,17},{24,3},{10,26},{19,16},{13,2},{5,28},{11,13},{23,12},{7,21}};
 static PFNGLCOMPRESSEDTEXIMAGE2DPROC allocate_blocks;
 static PFNGLCOMPRESSEDTEXSUBIMAGE2DPROC upload_blocks;
@@ -122,7 +123,7 @@ static void free_records(int first){
 }
 static int load_records(int group,const char *file){
     char path[96],magic[8];int start=scene.count;
-    snprintf(path,sizeof(path),"WorldHD/%s/%s%s",folders[group],group==2 && scene.original_winter?"original/":"",file);
+    snprintf(path,sizeof(path),"WorldHD/%s/%s",folders[group],file);
     FILE *f=fopen(path,"rb");
     if(!f)return 0;
     if(fread(magic,8,1,f)!=1)goto invalid;
@@ -133,7 +134,7 @@ static int load_records(int group,const char *file){
         if(kind==EOF)break;
         if(scene.count>=MAX_RECORDS || kind>2)goto invalid;
         Frame *r=&scene.frame[scene.count++];
-        r->converted=!strcmp(file,"sprite-modes.bin");
+        r->converted=strstr(file,"sprite-modes.bin")!=NULL;
         r->kind=kind;r->group=group;r->anchor_count=fgetc(f);
         r->w=read_u16(f);r->h=read_u16(f);r->poses=read_u16(f);
         int length=read_u16(f);
@@ -151,17 +152,36 @@ static int load_records(int group,const char *file){
             if(!r->coverage || fread(r->coverage,1,bytes,f)!=bytes)goto invalid;
         }
     }
+    if(ferror(f) || scene.count==start)goto invalid;
     fclose(f);return 1;
 invalid:
     fclose(f);free_records(start);log_event("Invalid HD frame catalog");return 0;
 }
-/* Both catalogs address the same immutable atlas pages. A live selection
-   changes the placement tables only, keeping the GPU page cache valid. */
+/* Every family has immutable atlas pages. Switch catalogs without
+   invalidating the texture cache or changing the native ERA. */
+#include "terrain_art.h"
 static int catalog_changed(int era){
-    return era!=scene.era || (era==1 && scene.original_winter!=graphics_original_winter());
+    return era!=scene.era || scene.look!=graphics_terrain_look(era);
 }
 static int load_group(int group){
-    if(group==2)scene.original_winter=graphics_original_winter();
+    if(group){
+        int era=group-1;
+        scene.look=graphics_terrain_look(era);
+        if(scene.look!=LOOK_ORIGINAL){
+            const TerrainStyle *style=&terrain_styles[scene.look];
+            int start=scene.count,source=style->art+1;
+            if(load_records(source,style->catalog) && load_records(source,style->sprites))return 1;
+            free_records(start);
+            graphics_terrain_unavailable(scene.look);
+            scene.look=LOOK_ORIGINAL;
+        }
+        /* The original Winter files were preserved in a subfolder when
+           snow animation was introduced. Older packages only have the root. */
+        if(era==MAP_WINTER && load_records(group,"original/records.bin")){
+            load_records(group,"original/sprite-modes.bin");
+            return 1;
+        }
+    }
     if(!load_records(group,"records.bin"))return 0;
     load_records(group,"sprite-modes.bin");
     return 1;
@@ -280,6 +300,7 @@ static void index_records(void){
     for(int i=0;i<scene.count;i++){
         Frame *r=&scene.frame[i];
         int fog_only=0;
+        r->cloth=!r->kind && r->group==MAP_FOREST+1 && r->poses==8 && summer_flag(r->name);
         r->submerged=r->kind==0 && (!r->coverage || !strstr(r->name,"/orc/")) && (strstr(r->name,"/sub.grp:") ||
             strstr(r->name,"/l_sub.grp:") || strstr(r->name,"/x_sub.grp:"));
         r->surface_ship=!r->kind && (strstr(r->name,"/battlshp.grp:") || strstr(r->name,"/destroy.grp:") ||
@@ -315,8 +336,14 @@ static void index_records(void){
                             if((int)x<r->crop_x)r->crop_x=x;
                             if((int)y<r->crop_y)r->crop_y=y;
                         }
-                    if(!stock || sprite_stock_reference(body,frame,r->pixels,r->w,r->h,r->crop_x,r->crop_y))
+                    if(!stock || sprite_stock_reference(body,frame,r->pixels,r->w,r->h,r->crop_x,r->crop_y)){
                         unit_frame[body][frame]=i;
+                        if(scene.era!=art_base() && r->group==art_base()+1){
+                            int last;
+                            int native=sprite_terrain_alias(r->name,body,frame,art_base(),scene.era,&r->crop_x,&r->crop_y,&last);
+                            if(native>=0)for(int n=frame;n<=last;n++)unit_frame[native][n]=i;
+                        }
+                    }
                 }
                 /* Older packages and uncovered corpse poses keep their normal
                    atlas match. A mapped pose is submitted by the mobile pass. */
@@ -517,11 +544,13 @@ void world_init(GLuint program,int width,int height){
     direct_scene.command=glGetUniformLocation(program,"DirectCommand");
     direct_scene.rect=glGetUniformLocation(program,"DirectRect");
     direct_scene.atlas=glGetUniformLocation(program,"DirectAtlas");
+    direct_scene.motion=glGetUniformLocation(program,"DirectMotion");
     char option[2]={0};
     direct_scene.enabled=direct_scene.command>=0 && direct_scene.pass>=0 && direct_scene.rect>=0 && direct_scene.atlas>=0 &&
         GetEnvironmentVariableA("WAR2_NATIVE_SPRITE_TEST",option,sizeof(option))==1 && option[0]=='1';
     gameplay.map_uniform=glGetUniformLocation(program,"GameplayMinimap");
     gameplay.view_uniform=glGetUniformLocation(program,"GameplayView");
+    gameplay.guide_uniform=glGetUniformLocation(program,"BuildGuide");
     gameplay.blend=(PFNGLBLENDFUNCPROC)(g_oglu_hmodule && !d3d9_scene_active() ? GetProcAddress(g_oglu_hmodule,"glBlendFunc") : xwglGetProcAddress("glBlendFunc"));
     gameplay.disable=(PFNGLDISABLEPROC)(g_oglu_hmodule && !d3d9_scene_active() ? GetProcAddress(g_oglu_hmodule,"glDisable") : xwglGetProcAddress("glDisable"));
     gameplay.enabled=gameplay.blend && gameplay.disable && gameplay.map_uniform>=0 && direct_scene.command>=0 && direct_scene.atlas>=0 && direct_scene.rect>=0 && direct_scene.pass>=0 &&
@@ -717,7 +746,7 @@ static int map_ground(const Byte *screen,int pitch){
         int known=-1;
         if(direct_scene.active){
             /* The first sixteen VX4 records are fog masks and have no landscape art. */
-            int index=(units.terrain.ids[ty*cols+tx]&0x7ff)-16;
+            int index=art_tile(units.terrain.ids[ty*cols+tx]);
             if(index>=0 && index<scene.tile_count)known=index;
         }
         int id=tile_at(screen,pitch,176+32*tx,16+32*ty,known);
@@ -1142,6 +1171,8 @@ void world_update(const Byte *screen,int pitch,const int *palette){
     if(perf.log)QueryPerformanceCounter(&begin);
     int era=detect_era(palette);
     if(era>=0 && catalog_changed(era)){
+        /* Only a look change within this map invalidates a paused image. */
+        gameplay.terrain_changed=era==scene.era;
         gameplay.catalog_ready=0;
         direct_scene.previous.valid=0;
         matcher.era=-1;
@@ -1390,7 +1421,7 @@ void world_present(void){
         if(direct_scene.pass>=0)glUniform1i(direct_scene.pass,direct_scene.active);
         if(dialog_skin.ready)glUniform1i(dialog_skin.uniform,1+(scene.dialog_id&1));
         glUniform4f(scene.dialog_uniform,scene.dialog_x,scene.dialog_y,scene.dialog_w,scene.dialog_h);
-        glUniform1i(scene.water_tileset_uniform,scene.era);
+        glUniform1i(scene.water_tileset_uniform,water_material());
         glUniform1f(scene.time_uniform,(GetTickCount()%60000)/1000.0f);
         upload_ship_effects();
         glUniform1i(scene.gray_uniform,scene.grayscale);

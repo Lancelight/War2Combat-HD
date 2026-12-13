@@ -2,7 +2,7 @@
    extended fir adds a snow base, four views with four recoil poses each,
    then 24 powder poses. All three backends use the fog aware sprite pass. */
 #include <math.h>
-enum { FIR_FIRST=2, POWDER_FIRST=18, GROVE_POSES=42, POWDER_MS=2000 };
+enum { FIR_FIRST=2, POWDER_FIRST=18, GROVE_POSES=42, POWDER_MS=2000, BUILDING_POSE_MS=124 };
 typedef struct {
     unsigned contact;
     double struck;
@@ -15,7 +15,7 @@ static struct {
 } grove;
 
 static int grove_tile(int id){
-    return id>=86 && id<=120 && id!=110 && id<scene.tile_count &&
+    return id>=86 && id<=(leafy_forest()?125:120) && id!=110 && id<scene.tile_count &&
            scene.frame[scene.tile[id]].poses==GROVE_POSES;
 }
 
@@ -33,9 +33,9 @@ static double grove_time(void){
 
 static void grove_reset(void){
     memset(&grove,0,sizeof(grove));
-    if(scene.era!=1 || !grove_tile(86))return;
+    if(original_terrain() || !grove_tile(86))return;
     Frame *r=&scene.frame[scene.tile[86]];
-    if(strcmp(r->name,"iceland_86"))return;
+    if(strcmp(r->name,leafy_forest()?"forest_86":"iceland_86"))return;
     grove.enabled=1;
     grove.previous=grove_time();
 }
@@ -45,6 +45,9 @@ static void grove_reset(void){
    These are the rows whose transition becomes stump 110 in each column.
    A neighboring tree that merely changes its edge art stays still. */
 static int grove_removed_with_target(int id,int dy){
+    /* Forest adds five edge variants. The matched Iceland shapes share
+       their removal predicates, including the extra north or south hit. */
+    if(leafy_forest() && id>=86 && id<=125)id=forest_to_winter[id];
     if(dy==-1)return id==88 || id==90 || id==91 || id==105 || (id>=113 && id<=115);
     if(dy==1)return id==86 || id==94 || id==107 || id==108 || id==111 || id==117 || id==118;
     return dy==0;
@@ -61,7 +64,7 @@ static void grove_strike(const TerrainView *view,int col,int row){
         int y=row+dy;
         if((unsigned)y>=view->rows)continue;
         unsigned i=y*view->cols+col;
-        int id=(view->ids[i]&2047)-16;
+        int id=art_tile(view->ids[i]);
         if(!grove_tile(id) || !grove_visible(view,i) || !grove_removed_with_target(id,dy))continue;
         FirImpact *hit=&grove.map[units.minimap.camera_y+y][units.minimap.camera_x+col];
         if(!hit->active || scene.generation-hit->contact>1){
@@ -110,7 +113,7 @@ static void grove_queue_ground(const TerrainView *view,int index,int building){
     unsigned start=left<0?0:(unsigned)left/32;
     for(unsigned col=start;col<view->cols && col*32<(unsigned)right;col++){
         unsigned tile=row*view->cols+col;
-        if(!grove_tile((view->ids[tile]&2047)-16) ||
+        if(!grove_tile(art_tile(view->ids[tile])) ||
            (view->dim[tile]==16 && view->dark[tile]==16))continue;
         int tail=grove_order.last[row];
         if(tail)grove_order.next[tail-1]=index+1;
@@ -145,7 +148,7 @@ static void grove_contacts(const TerrainView *view){
         int y=d->center_y-16+32*dy[dir];
         if((unsigned)x>=32*view->cols || (unsigned)y>=32*view->rows)continue;
         unsigned i_tile=(y/32)*view->cols+x/32;
-        if(!grove_tile((view->ids[i_tile]&2047)-16) || view->dim[i_tile])continue;
+        if(!grove_tile(art_tile(view->ids[i_tile])) || view->dim[i_tile])continue;
         grove_strike(view,x/32,y/32);
     }
 }
@@ -183,16 +186,47 @@ static unsigned field_origin(unsigned col,unsigned row,int *x,int *y){
     return seed;
 }
 
-/* Use a stable visual offset within the harvest tile. Mix both axes before
-   selecting a silhouette so adjacent rows do not repeat the same pattern. */
-static unsigned grove_origin(unsigned col,unsigned row,int *x,int *y){
-    unsigned seed=field_origin(col,row,x,y);
+/* Both Short catalogs put single crowns in the fir slots and small pairs
+   on the breeze page. The map seed owns the silhouette, even after a chop. */
+static int grove_pair(unsigned seed){return (seed&7)<2;}
+static int grove_known_tree(unsigned x,unsigned y){
+    const MinimapView *m=&units.minimap;
+    if(x>=m->side || y>=m->side)return 0;
+    unsigned cell=m->cells[y*m->side+x];
+    return cell && !(cell&0x8000) && grove_tile(art_tile(cell));
+}
+
+/* Only allow a wide lateral stagger into another visible tree. Use map
+   coordinates so scrolling never changes the layout at viewport edges. */
+static unsigned grove_anchor(unsigned mx,unsigned my,int *x,int *y){
+    unsigned seed=hash(mx+my*MAP_SIDE_LIMIT);
     unsigned z=seed*0x9e3779b9u;
     z=(z^(z>>16))*0x85ebca6bu;
     z^=z>>13;
-    *x=176+32*col+10+(z%13);
-    *y=16+32*row+12+((z>>16)%11);
+    if(native_tree_height()){
+        /* Heights include the two pixels below the anchor. The packer
+           verifies the actual painted bounds of all eight silhouettes. */
+        static const int heights[8]={32,29,30,27,26,27,25,27};
+        static const int slack[8]={0,1,3,2,1,1,1,1};
+        unsigned shape=((z>>8)&3)+4*grove_pair(z);
+        int dx=(int)((z>>16)%15)-7;
+        if(abs(dx)>slack[shape] && !grove_known_tree(mx+(dx<0?-1:1),my))
+            dx=dx<0?-slack[shape]:slack[shape];
+        *x=32*mx+16+dx;
+        *y=32*my+30-(int)((z>>3)%(33-heights[shape]));
+        return z&65535u;
+    }
+    *x=32*mx+10+(z%13);
+    *y=32*my+12+((z>>16)%11);
     return z&65535u;
+}
+
+static unsigned grove_origin(unsigned col,unsigned row,int *x,int *y){
+    unsigned mx=units.minimap.camera_x,my=units.minimap.camera_y;
+    unsigned seed=grove_anchor(mx+col,my+row,x,y);
+    *x+=176-(int)(32*mx);
+    *y+=16-(int)(32*my);
+    return seed;
 }
 
 /* Continuous wind in world coordinates, independent of camera, simulation
@@ -200,6 +234,40 @@ static unsigned grove_origin(unsigned col,unsigned row,int *x,int *y){
 static double grove_wind(unsigned mx,unsigned my,unsigned seed,double t){
     double phase=.21*mx+.08*my+.003*(seed&255);
     return 1.5+1.01*sin(1.16*t+phase)+.33*sin(2.08*t+phase)+.15*sin(3.14*t+seed);
+}
+
+/* The canopy and every attachment must use exactly the same phase,
+   including the brief impact pulse while the trunk is still standing. */
+static float grove_phase(unsigned mx,unsigned my,unsigned seed,int pose,DWORD age){
+    float phase=(float)(1.0+grove_wind(mx,my,seed,grove.clock*.001));
+    if(pose){
+        double q=age/270.;
+        phase+=(float)(1.25*sin(7*q)*(1-q));
+        if(phase<1)phase=1;
+        if(phase>3.99f)phase=3.99f;
+    }
+    return phase;
+}
+
+/* The same travelling wave as the dominant crown motion, delayed by height. */
+static double summer_phase(unsigned mx,unsigned my,double lag){
+    return 1.16*grove.clock*.001+.21*mx+.08*my-lag;
+}
+
+/* Cloth uses the Winter pose interval. Crops and the shipyard keep the
+   slower field wave. Each building retains its local phase and smooth blend. */
+static double summer_building_phase(unsigned mx,unsigned my,int cloth){
+    if(!cloth)return summer_phase(mx,my,.42);
+    return grove.clock*(6.283185307179586/(8*BUILDING_POSE_MS))+.21*mx+.08*my-.42;
+}
+
+/* Preserve the fraction through the last pose and the wrap back to zero.
+   Split in double precision before passing the weight to the shader. */
+static unsigned summer_pose(double phase,float *weight){
+    double sample=phase*(8./6.283185307179586);
+    double first=floor(sample);
+    *weight=(float)(sample-first);
+    return (unsigned)(int)first&7;
 }
 
 static void grove_draw(const TerrainView *view){
@@ -211,7 +279,7 @@ static void grove_draw(const TerrainView *view){
             unsigned i=row*view->cols+col;
             unsigned mx=units.minimap.camera_x+col,my=units.minimap.camera_y+row;
             FirImpact *hit=&grove.map[my][mx];
-            int id=(view->ids[i]&2047)-16;
+            int id=art_tile(view->ids[i]);
             if(!grove_tile(id) || (view->dim[i]==16 && view->dark[i]==16)){
                 hit->active=0;
                 continue;
@@ -224,15 +292,24 @@ static void grove_draw(const TerrainView *view){
             int pose=!hit->active || age>=270?0:age<90?1:age<175?2:3;
             Placement *p=scene.frame[scene.tile[id]].placements;
             int variant=(seed>>8)&3;
-            if(visible && grove.breeze_page && !pose){
+            int compact=native_tree_height();
+            int pair=compact && grove_pair(seed) && grove.breeze_page;
+            int crown_slot=pair?grove.breeze_page-1:grove.fir_slot;
+            if(leafy_forest() && !compact){
+                /* Mix flowering crowns sparingly. Keep a few evergreen pockets. */
+                if(summer_art() && variant==2 && (seed&1))variant=0;
+                if(scene.look==LOOK_SPRING && variant==1 && (seed&3))variant=0;
+                if(scene.look==LOOK_AUTUMN && variant==2 && (seed&1))variant=0;
+            }
+            if(visible && grove.breeze_page && (!pose || leafy_forest() || compact)){
                 /* Use the same rounded phase for the atlas cell and the shader
                    so both cross pose boundaries on exactly the same frame. */
-                float phase=(float)(1.0+grove_wind(mx,my,seed,grove.clock*.001));
+                float phase=grove_phase(mx,my,seed,pose,age);
                 unsigned n=4*variant+(unsigned)phase-1;
                 glUniform4f(direct_scene.rect,x-24,y-45,48,64);
-                glUniform4f(direct_scene.atlas,48*(n%5),64*(n/5),grove.breeze_page,-phase);
+                glUniform4f(direct_scene.atlas,48*(n%5),64*(n/5),compact?crown_slot+1:grove.breeze_page,-phase);
                 glDrawElements(GL_TRIANGLES,6,GL_UNSIGNED_SHORT,0);
-            }else grove_layer(p[FIR_FIRST+4*variant+pose],grove.fir_slot,x,y);
+            }else grove_layer(p[FIR_FIRST+4*variant+pose],crown_slot,x,y);
             if(hit->active){
                 Placement snow=p[POWDER_FIRST+age*24/POWDER_MS];
                 int slot=snow.page==p[FIR_FIRST].page?grove.fir_slot:grove.powder_slot;

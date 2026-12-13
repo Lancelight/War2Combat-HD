@@ -55,5 +55,6 @@ void sprite_units_snapshot(UnitBatch *dest);
 int sprite_is_building(int body);
 int sprite_is_stock_mobile(int body);
 int sprite_stock_reference(int body,int frame,const unsigned char *pixels,int width,int height,int x,int y);
+int sprite_terrain_alias(const char *name,int body,int frame,int art,int native,int *crop_x,int *crop_y,int *last);
 int sprite_body_frame(const char *name,int *frame);
 #endif

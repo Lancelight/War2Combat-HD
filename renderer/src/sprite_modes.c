@@ -2,6 +2,7 @@
    Select the source here, before Combat applies clipping, owner color, or overlap. */
 #include <windows.h>
 #include "unit_draws.h"
+#include "forest.h"
 #include "gameplay_mode.h"
 #include "native_panel.h"
 #include <stdint.h>
@@ -423,6 +424,7 @@ static int readable_widget(const BYTE *p,size_t bytes){
 static void leave_match(void){
     if(!match_started)return;
     match_started=viewport_ready=0;
+    graphics_terrain_observer(0);
     writing.valid=buildings.valid=0;
     writing.count=buildings.count=0;
     preview_pair=NULL;
@@ -598,6 +600,11 @@ static void snapshot_placement(GameplayHud *hud){
 }
 
 static void publish_units(void){
+    /* War2Mod records the accepted observer role as player type 9,
+       including automatic observers and successful midgame /obs me.
+       Never infer it from chat text, selected units or shared vision. */
+    unsigned local=combat_state[0xacb18];
+    graphics_terrain_observer(local<8 && combat_state[0xd3973+38*local]==9);
     EnterCriticalSection(&batch_lock);
     published.camera_x=dword_at(combat_state+0xad5e8);
     published.camera_y=dword_at(combat_state+0xad5ec);
@@ -868,6 +875,30 @@ int sprite_body_frame(const char *name,int *frame){
         }
     }
     return -1;
+}
+
+#include "terrain_sprites.h"
+
+/* Draw coordinates use the original map's GRP bounds. Compensate at
+   catalog load so the same command, selection box and hit area still fit. */
+int sprite_terrain_alias(const char *name,int body,int frame,int art,int native,int *crop_x,int *crop_y,int *last){
+    char path[256];
+    const char *alias=terrain_sprite_path(name,art,native,path,sizeof(path));
+    if(alias==name)return -1;
+    int pose,id=sprite_body_frame(alias,&pose);
+    if(id<0 || pose!=frame || id==body)return -1;
+    const BYTE *a=bodies[id].pair->remastered,*b=bodies[body].pair->remastered;
+    if(frame>=word_at(a) || frame>=word_at(b))return -1;
+    *crop_x+=a[6+frame*8]-word_at(a+2)/2-b[6+frame*8]+word_at(b+2)/2;
+    *crop_y+=a[7+frame*8]-word_at(a+4)/2-b[7+frame*8]+word_at(b+4)/2;
+    /* The Winter shipyard and Swamp oil patch have one extra pose with
+       the same rectangle. Hold the last art pose for that native command. */
+    *last=frame;
+    if(frame+1==word_at(b)){
+        while(*last+1<word_at(a) && *last+1<BODY_FRAMES &&
+              !memcmp(a+6+frame*8,a+6+(*last+1)*8,4))(*last)++;
+    }
+    return id;
 }
 
 static int load_native_bodies(void){

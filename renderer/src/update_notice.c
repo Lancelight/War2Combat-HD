@@ -7,10 +7,10 @@
 #include <wchar.h>
 
 #ifndef UPDATE_FEED_URL
-#define UPDATE_FEED_URL L"https://github.com/Lancelight/War2Combat-HD/releases/latest/download/update.txt"
+#define UPDATE_FEED_URL L"https://raw.githubusercontent.com/Lancelight/War2Combat-HD/refs/heads/beta/2.0/update.txt"
 #endif
 #ifndef UPDATE_PREFS
-#define UPDATE_PREFS "Software\\War2Combat Remaster"
+#define UPDATE_PREFS "Software\\War2Combat Remaster\\Beta2"
 #endif
 
 /* Published UTF-8 asset: a numeric version on line one, followed by plain text. */
@@ -50,11 +50,11 @@ static BOOL prepare_notice(char *feed, size_t size) {
     if (!notes) return FALSE;
     *notes++ = 0;
     feed[strcspn(feed, "\r")] = 0;
-    if (!*notes || strlen(feed) >= sizeof(latest) || !newer(feed, REMASTER_VERSION)) return FALSE;
+    if (strncmp(feed, "2.", 2) || !*notes || strlen(feed) >= sizeof(latest) || !newer(feed, REMASTER_VERSION)) return FALSE;
     WCHAR details[FEED_LIMIT + 1];
     if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, notes, -1, details, FEED_LIMIT + 1)) return FALSE;
     strcpy(latest, feed);
-    _snwprintf(notice, sizeof(notice)/sizeof(*notice), L"War2Combat Remaster %hs is available.\n\n%ls", latest, details);
+    _snwprintf(notice, sizeof(notice)/sizeof(*notice), L"War2Combat Remaster %hs Beta is available.\n\n%ls", latest, details);
     return TRUE;
 }
 
@@ -88,8 +88,8 @@ static DWORD WINAPI fetch_update(void *parameter) {
 }
 
 void update_notice_start(HWND owner) {
-    /* Beta builds are distributed separately from the stable update feed. */
-    if (REMASTER_PRERELEASE) return;
+    /* Only the beta installation has this channel marker. */
+    if (GetFileAttributesA("Graphics\\Beta.txt") == INVALID_FILE_ATTRIBUTES) return;
     if (!owner || InterlockedExchange(&started, TRUE)) return;
     ready_message = RegisterWindowMessageW(L"War2Combat.Remaster.UpdateReady");
     if (!ready_message) return;

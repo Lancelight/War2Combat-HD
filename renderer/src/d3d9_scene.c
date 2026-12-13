@@ -11,8 +11,10 @@ void footman_close(void);
 enum { PassCount=18, TextureCount=32, SamplerCount=16, PassUniform=63 };
 static const char *const constants[]={
     "InputSize","TextureSize","DirectRect","DirectAtlas","GameplayMinimap","GameplayView","NativeDialog","UnitMapSize",
-    "DirectCommand","WorldReady","DialogFaction","WorldTime","WaterTileset","FootmanEnabled","ClassicGraphics","PausedGrayscale"
+    "DirectCommand","WorldReady","DialogFaction","WorldTime","WaterTileset","FootmanEnabled","ClassicGraphics","PausedGrayscale",
+    "BuildGuide"
 };
+enum { ConstantCount=sizeof(constants)/sizeof(constants[0]) };
 static const char *const samplers[]={"Texture","CombatPalette","FootmanMap","FootmanArt","FootmanTeam","HumanSidebar",
     "WorldLand","WorldUnits","WorldArt","WorldMasks","OrcSidebar","HudFont","WorldCharms","WakePattern","DialogArt","DialogMap"};
 typedef struct {
@@ -28,7 +30,7 @@ static struct {
     IDirect3DTexture9 *lobby;
     SceneTexture textures[TextureCount];
     unsigned next, unit, bound[SamplerCount];
-    float values[16][4];
+    float values[ConstantCount][4];
     int pass;
     UINT size_limit;
     GLenum error;
@@ -133,11 +135,12 @@ static void APIENTRY sub_blocks(GLenum t,GLint l,GLint x,GLint y,GLsizei w,GLsiz
 }
 static GLint APIENTRY location(GLuint program,const GLchar *name){
     if(!strcmp(name,"DirectPass"))return PassUniform;
-    for(int i=0;i<16;i++){if(!strcmp(name,constants[i]))return i;if(!strcmp(name,samplers[i]))return 32+i;}
+    for(int i=0;i<ConstantCount;i++)if(!strcmp(name,constants[i]))return i;
+    for(int i=0;i<SamplerCount;i++)if(!strcmp(name,samplers[i]))return 32+i;
     return -1;
 }
 static void constant(int index,float a,float b,float c,float d){
-    if(index<0 || index>=16)return;
+    if(index<0 || index>=ConstantCount)return;
     float *v=state.values[index];v[0]=a;v[1]=b;v[2]=c;v[3]=d;
     IDirect3DDevice9_SetPixelShaderConstantF(state.device,index,v,1);
 }
@@ -219,7 +222,7 @@ void d3d9_scene_begin(int surface,int palette){
     IDirect3DDevice9_SetRenderState(state.device,D3DRS_CULLMODE,D3DCULL_NONE);
     IDirect3DDevice9_SetRenderState(state.device,D3DRS_ZENABLE,FALSE);
     IDirect3DDevice9_SetRenderState(state.device,D3DRS_ALPHABLENDENABLE,FALSE);
-    IDirect3DDevice9_SetPixelShaderConstantF(state.device,0,&state.values[0][0],16);
+    IDirect3DDevice9_SetPixelShaderConstantF(state.device,0,&state.values[0][0],ConstantCount);
     for(int i=0;i<SamplerCount;i++){
         SceneTexture *t=&state.textures[state.bound[i]];
         IDirect3DTexture9 *texture=i==0?state.renderer->surface_tex[surface]:i==1?state.renderer->palette_tex[palette]:t->texture;
