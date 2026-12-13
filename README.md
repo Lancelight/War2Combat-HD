@@ -7,7 +7,7 @@ This graphics mod adds Classic and Remastered modes to the Game Menu in Warcraft
 | Version | Release and downloads | Update an existing installation |
 | --- | --- | --- |
 | Stable 1.x | [Latest stable release](https://github.com/Lancelight/War2Combat-HD/releases/latest) | [Update.exe](https://github.com/Lancelight/War2Combat-HD/releases/latest/download/Update.exe) |
-| Beta 2.0 | [Latest beta (2.0.2)](https://github.com/Lancelight/War2Combat-HD/releases/tag/v2.0.2) | [Update2.exe](https://github.com/Lancelight/War2Combat-HD/releases/download/v2.0.2/Update2.exe) |
+| Beta 2.0 | [Latest beta (2.0.3)](https://github.com/Lancelight/War2Combat-HD/releases/tag/v2.0.3) | [Update2.exe](https://github.com/Lancelight/War2Combat-HD/releases/download/v2.0.3/Update2.exe) |
 
 ### Try the 2.0 beta
 
@@ -21,7 +21,7 @@ Select either screenshot to see the full view.
 
 **First install**
 
-Download the [full English beta ZIP](https://github.com/Lancelight/War2Combat-HD/releases/download/v2.0.2/War2Combat-2.0.2-Full-English.zip) and extract it into a new folder. Keep your stable installation separate.
+Download the [full English beta ZIP](https://github.com/Lancelight/War2Combat-HD/releases/download/v2.0.3/War2Combat-2.0.3-Full-English.zip) and extract it into a new folder. Keep your stable installation separate.
 
 **Existing beta**
 
