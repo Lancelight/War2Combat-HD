@@ -2,15 +2,36 @@
 
 This graphics mod adds Classic and Remastered modes to the Game Menu in Warcraft II Combat. By default the game uses the current Windows desktop resolution. The release caps rendering at 200 FPS with `maxfps=200` and `vsync=false`.
 
-To update any supported existing Combat installation, close the game, run [Update.exe](https://github.com/Lancelight/War2Combat-HD/releases/latest/download/Update.exe), select your game folder, and click Install. It downloads the latest Remaster and preserves custom hotkeys. The full game ZIP is for a new folder.
+## Choose your download
 
-## Download and play the full game
+| Version | Release and downloads | Update an existing installation |
+| --- | --- | --- |
+| Stable 1.x | [Latest stable release](https://github.com/Lancelight/War2Combat-HD/releases/latest) | [Update.exe](https://github.com/Lancelight/War2Combat-HD/releases/latest/download/Update.exe) |
+| Beta 2.0 | [Latest beta (2.0.1)](https://github.com/Lancelight/War2Combat-HD/releases/tag/v2.0.1) | [Update2.exe](https://github.com/Lancelight/War2Combat-HD/releases/download/v2.0.1/Update2.exe) |
+
+### Try the 2.0 beta
+
+The beta adds seasonal scenery on every map, shorter trees for precise building placement, and separate scenery choices for playing and observing. Open the Game Menu in Remastered and press **W** to cycle through the options.
+
+**First install**
+
+Download the [full English beta ZIP](https://github.com/Lancelight/War2Combat-HD/releases/download/v2.0.1/War2Combat-2.0.1-Full-English.zip) and extract it into a new folder. Keep your stable installation separate.
+
+**Existing beta**
+
+Close Warcraft II and run **Update2.exe** beside `Warcraft II BNE.exe` in your beta folder. It uses that folder automatically. If you run it from Downloads, select your beta folder when prompted.
+
+## Stable 1.x
+
+To update a stable installation, close the game, run **Update.exe**, choose your stable game folder, and click **Install**. Your custom hotkeys are preserved.
+
+### Download and play the full game
 
 1. Download the [full English game with the remaster mod](https://github.com/Lancelight/War2Combat-HD/releases/latest/download/War2Combat-Remaster-Full-English.zip).
 2. Right click the ZIP, choose **Extract All**, and select a new writable folder on any drive, such as `D:\Games\War2 Remaster`.
 3. Open the extracted folder and double click **Warcraft II BNE.exe**. The game and the remaster mod are ready to play.
 
-## Add the remaster mod to an existing game
+### Add the remaster mod to an existing game
 
 The same installer detects English **Combat 4.6** (the plugins or GOG executable) and **Combat 5.0** (the widescreen executable). It keeps your game executable. The optional original CD executable from the 4.6 installer requires the original media and is unsupported.
 
