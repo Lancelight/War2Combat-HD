@@ -13,6 +13,12 @@ This graphics mod adds Classic and Remastered modes to the Game Menu in Warcraft
 
 The beta adds seasonal scenery on every map, shorter trees for precise building placement, and separate scenery choices for playing and observing. Open the Game Menu in Remastered and press **W** to cycle through the options.
 
+| Summer | Winter |
+| :---: | :---: |
+| [![Summer with a leafy grove beside an Orc base](screenshots/beta-summer.webp)](screenshots/beta-summer.webp) | [![Winter with snow covered firs beside the same Orc base](screenshots/beta-winter.webp)](screenshots/beta-winter.webp) |
+
+Select either screenshot to see the full view.
+
 **First install**
 
 Download the [full English beta ZIP](https://github.com/Lancelight/War2Combat-HD/releases/download/v2.0.1/War2Combat-2.0.1-Full-English.zip) and extract it into a new folder. Keep your stable installation separate.
