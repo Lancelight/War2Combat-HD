@@ -6,7 +6,7 @@ static int original_terrain(void){return scene.look==LOOK_ORIGINAL;}
 static int art_base(void){return terrain_art_base(scene.era,scene.look);}
 static int leafy_forest(void){return !original_terrain() && art_base()==MAP_FOREST;}
 
-/* Only the canopy geometry differs between the Summer choices. */
+/* The Short catalogs share the terrain and supply their own crowns and shadows. */
 static int native_tree_height(void){return uses_native_height(terrain_styles[scene.look].tree_height);}
 static int summer_art(void){return scene.look==LOOK_SUMMER || scene.look==LOOK_SUMMER_SHORT;}
 

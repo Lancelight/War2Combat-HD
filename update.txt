@@ -1,3 +1,3 @@
-2.0.1
-War2Combat Remaster 2.0.1 Beta
-Open the Game Menu in Remastered and press W to cycle through the seasons on any map. Summer Short and Winter Short keep the original tree height. Taller trees get a yellow placement guide. Observer mode can remember a separate look. Beta downloads stay separate from stable releases.
+2.0.2
+War2Combat Remaster 2.0.2 Beta
+Summer trees now cast softer green shadows on grass. Summer Short and Winter Short use smaller shadows to match the shorter trees. Winter retains its cool shadows on snow.
