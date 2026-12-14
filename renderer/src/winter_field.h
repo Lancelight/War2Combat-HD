@@ -6,11 +6,13 @@ enum { FIELD_TILE=333, FIELD_DETAIL=4, FIELD_AIR=5, FIELD_PAGES=6 };
 typedef struct {
     int slot[FIELD_PAGES], unavailable, effects_page, bank_page;
     const Frame *wildlife;
+    const Placement *understory;
 } Snowfield;
 
 static int field_prepare(Snowfield *field){
     grove.breeze_page=field->effects_page=field->bank_page=0;
     field->wildlife=NULL;
+    field->understory=NULL;
     if(field->unavailable || scene.tile_count<=FIELD_TILE)return 0;
     const Frame *r=&scene.frame[scene.tile[FIELD_TILE]];
     int actions=leafy_forest() && summer_art() && r->poses==15;
@@ -26,7 +28,12 @@ static int field_prepare(Snowfield *field){
     }
     if(r->poses>=FIELD_PAGES+3){
         field->effects_page=1+page_slot(r->group,r->placements[7].page);
-        grove.breeze_page=1+page_slot(r->group,r->placements[8].page);
+        const Placement *breeze=&r->placements[8];
+        grove.breeze_page=1+page_slot(r->group,breeze->page);
+        /* Older catalogs only name the wind page and have a zero origin.
+           Short catalogs can also point to a 4 by 2 block of young trees. */
+        if(native_tree_height() && grove.breeze_page && breeze->x==128 && breeze->y==192)
+            field->understory=breeze;
     }
     /* Extra views are requested only for visible animals. */
     if(actions)field->wildlife=r;
@@ -86,6 +93,24 @@ static void field_debris(const Snowfield *field,const TerrainView *view,unsigned
     int slot=field->effects_page-1,u=32*(seed&7);
     double t=.001*grove.clock;
     if(id==110 || grove_tile(id)){
+        /* Short crowns are rooted at the bottom of the tile. Keep their
+           ground debris under the stand, out of the next row. */
+        if(id!=110 && field->understory){
+            const Placement *p=field->understory;
+            unsigned patch=(seed>>10)&7;
+            int left=176+32*(i%view->cols),top=16+32*(i/view->cols);
+            /* Use a single recessed sapling along the sides. Keep the
+               exposed quarter of a diagonal corner clear. */
+            unsigned edge=grove_edge(id);
+            if(grove_corner(edge))return;
+            if(edge){
+                patch=(seed&64)?5:7;
+                left+=(patch==5?-5:6)+(edge&OPEN_W?4:edge&OPEN_E?-4:0);
+                top+=edge&OPEN_N?7:edge&OPEN_S?0:4;
+            }else field_layer(slot,u,32,32,32,left,top);
+            field_layer(grove.breeze_page-1,p->x+32*(patch%4),p->y+32*(patch/4),32,32,left,top);
+            return;
+        }
         field_layer(slot,u,id==110?0:32,32,32,x-16,y-(id==110?16:7));
     }else if(leafy_forest()){
         if(!summer_art() || !field_ground(id) || seed%9)return;

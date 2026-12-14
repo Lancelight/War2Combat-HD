@@ -30,8 +30,8 @@ static const TerrainStyle terrain_styles[LOOK_COUNT]={
     [LOOK_SUMMER]={"Summer",MAP_FOREST,MAP_FOREST,"summer/records.bin","summer/sprite-modes.bin",{{61,71},{82,99}},46},
     [LOOK_AUTUMN]={"Autumn",MAP_FOREST,MAP_FOREST,"autumn/records.bin","sprite-modes.bin",{{72,81}},46},
     [LOOK_WINTER]={"Winter",MAP_WINTER,MAP_WINTER,"records.bin","sprite-modes.bin",{{63,126}},TREE_HEIGHT_UNKNOWN},
-    [LOOK_SUMMER_SHORT]={"Summer Short",MAP_FOREST,MAP_FOREST,"summer/short.bin","summer/sprite-modes.bin",{{61,71},{82,102}},TREE_HEIGHT_ORIGINAL},
-    [LOOK_WINTER_SHORT]={"Winter Short",MAP_WINTER,MAP_WINTER,"short.bin","sprite-modes.bin",{{63,129}},TREE_HEIGHT_ORIGINAL}
+    [LOOK_SUMMER_SHORT]={"Summer Short",MAP_FOREST,MAP_FOREST,"summer/short.bin","summer/sprite-modes.bin",{{61,71},{82,103}},TREE_HEIGHT_ORIGINAL},
+    [LOOK_WINTER_SHORT]={"Winter Short",MAP_WINTER,MAP_WINTER,"short.bin","sprite-modes.bin",{{63,133}},TREE_HEIGHT_ORIGINAL}
 };
 
 static inline int uses_native_height(unsigned height){

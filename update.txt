@@ -1,3 +1,3 @@
-2.0.3
-War2Combat Remaster 2.0.3 Beta
-Trees keep swaying in explored areas under fog, so they no longer jump when your units bring them back into view. Hidden chopping effects stay hidden.
+2.0.4
+War2Combat Remaster 2.0.4 Beta
+Summer Short and Winter Short now have smoother diagonal treelines and riverbanks. Foliage between visible trees stays in place as fog clears.

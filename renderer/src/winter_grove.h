@@ -186,17 +186,73 @@ static unsigned field_origin(unsigned col,unsigned row,int *x,int *y){
     return seed;
 }
 
-/* Both Short catalogs put single crowns in the fir slots and small pairs
+/* Both Short catalogs put centered stands in the fir slots and paired stands
    on the breeze page. The map seed owns the silhouette, even after a chop. */
 static int grove_pair(unsigned seed){return (seed&7)<2;}
-static int grove_known_tree(unsigned x,unsigned y){
+/* Painted bounds across all wind poses, including two pixels below the root. */
+static const int grove_heights[8]={32,29,30,27,23,24,23,25};
+static const int grove_slack[8]={0,1,3,2,1,1,1,1};
+/* The minimap hides some partially exposed tiles. Use the same cells as
+   the terrain pass for silhouettes and joins, including offscreen neighbors. */
+static unsigned grove_cell(unsigned x,unsigned y){
     const MinimapView *m=&units.minimap;
     if(x>=m->side || y>=m->side)return 0;
-    unsigned cell=m->cells[y*m->side+x];
-    return cell && !(cell&0x8000) && grove_tile(art_tile(cell));
+    unsigned i=y*m->side+x;
+    return m->cells[i]?m->cells[i]:m->fringe[i];
 }
 
-/* Only allow a wide lateral stagger into another visible tree. Use map
+static int grove_tree_id(unsigned x,unsigned y){
+    int id=art_tile(grove_cell(x,y));
+    return grove_tile(id)?id:-1;
+}
+
+enum { OPEN_W=1, OPEN_E=2, OPEN_N=4, OPEN_S=8 };
+/* Native CV4 rows 112 through 123 encode the exposed sides. Resolve the
+   illustration in the common Winter vocabulary, independent of camera or fog. */
+static unsigned grove_edge(int id){
+    if(id<0)return 0;
+    if(leafy_forest())id=forest_to_winter[id];
+    switch(id){
+    case 88: case 113: return OPEN_W|OPEN_N;
+    case 91: case 115: return OPEN_E|OPEN_N;
+    case 86: case 111: return OPEN_W|OPEN_S;
+    case 94: case 117: return OPEN_E|OPEN_S;
+    case 87: case 112: return OPEN_W;
+    case 93: case 116: return OPEN_E;
+    case 90: case 114: case 105: return OPEN_N;
+    case 108: case 118: case 107: return OPEN_S;
+    default: return 0;
+    }
+}
+
+static int grove_corner(unsigned edge){
+    return (edge&(OPEN_W|OPEN_E)) && (edge&(OPEN_N|OPEN_S));
+}
+
+/* A neighboring chop can change the native edge illustration. Keep the
+   original silhouette and perch of a standing tree for this match. A
+   stagger toward unknown terrain stays constrained after exploration. */
+enum { GROVE_FIXED=16, GROVE_NARROW=32 };
+static unsigned grove_layout(unsigned x,unsigned y,int dx){
+    static unsigned match;
+    static unsigned char layout[MAP_SIDE_LIMIT][MAP_SIDE_LIMIT];
+    if(x>=units.minimap.side || y>=units.minimap.side)return GROVE_NARROW;
+    if(match!=units.match_generation){
+        memset(layout,0,sizeof(layout));
+        match=units.match_generation;
+    }
+    unsigned char *state=&layout[y][x];
+    if(!(*state&GROVE_FIXED)){
+        int id=grove_tree_id(x,y);
+        if(id<0)return GROVE_NARROW;
+        *state=GROVE_FIXED|grove_edge(id);
+    }
+    unsigned cell=grove_cell(dx<0?x-1:x+1,y);
+    if(!cell)*state|=GROVE_NARROW;
+    return grove_tile(art_tile(cell))?*state:(*state|GROVE_NARROW);
+}
+
+/* Only allow a wide lateral stagger into another known tree. Use map
    coordinates so scrolling never changes the layout at viewport edges. */
 static unsigned grove_anchor(unsigned mx,unsigned my,int *x,int *y){
     unsigned seed=hash(mx+my*MAP_SIDE_LIMIT);
@@ -204,16 +260,27 @@ static unsigned grove_anchor(unsigned mx,unsigned my,int *x,int *y){
     z=(z^(z>>16))*0x85ebca6bu;
     z^=z>>13;
     if(native_tree_height()){
-        /* Heights include the two pixels below the anchor. The packer
-           verifies the actual painted bounds of all eight silhouettes. */
-        static const int heights[8]={32,29,30,27,26,27,25,27};
-        static const int slack[8]={0,1,3,2,1,1,1,1};
-        unsigned shape=((z>>8)&3)+4*grove_pair(z);
         int dx=(int)((z>>16)%15)-7;
-        if(abs(dx)>slack[shape] && !grove_known_tree(mx+(dx<0?-1:1),my))
-            dx=dx<0?-slack[shape]:slack[shape];
+        unsigned layout=grove_layout(mx,my,dx);
+        unsigned edge=layout&(OPEN_W|OPEN_E|OPEN_N|OPEN_S);
+        int corner=grove_corner(edge);
+        /* Select a slim pair on every corner and some straight edges. */
+        if(corner || (edge && (z&32)))z&=~6u;
+        unsigned shape=((z>>8)&3)+4*grove_pair(z);
+        if(edge && grove_pair(z)){
+            int margin=32-grove_heights[shape];
+            int inset=corner?6:1+(int)((z>>16)%6);
+            dx=edge&OPEN_W?inset:edge&OPEN_E?-inset:(int)((z>>16)%13)-6;
+            int lift=(z>>3)%(margin+1);
+            if(corner)lift=edge&OPEN_N?0:margin;
+            *x=32*mx+16+dx;
+            *y=32*my+30-lift;
+            return z&65535u;
+        }
+        if(abs(dx)>grove_slack[shape] && (layout&GROVE_NARROW))
+            dx=dx<0?-grove_slack[shape]:grove_slack[shape];
         *x=32*mx+16+dx;
-        *y=32*my+30-(int)((z>>3)%(33-heights[shape]));
+        *y=32*my+30-(int)((z>>3)%(33-grove_heights[shape]));
         return z&65535u;
     }
     *x=32*mx+10+(z%13);
@@ -270,9 +337,57 @@ static unsigned summer_pose(double phase,float *weight){
     return (unsigned)(int)first&7;
 }
 
+/* Use the same rounded phase for the atlas cell and the shader. */
+static void grove_crown(int x,int y,int page,int variant,float phase){
+    unsigned n=4*variant+(unsigned)phase-1;
+    glUniform4f(direct_scene.rect,x-24,y-45,48,64);
+    glUniform4f(direct_scene.atlas,48*(n%5),64*(n/5),page,-phase);
+    glDrawElements(GL_TRIANGLES,6,GL_UNSIGNED_SHORT,0);
+}
+
+/* Interleave Short crowns along shared edges and across interior corners.
+   Only draw over known forest. Each crown has its own map anchor, so
+   revealing or cutting a neighbor never moves the remaining foliage.
+   Include the far side of the viewport for scrolling. */
+static void grove_join_row(const TerrainView *view,unsigned row){
+    if(!native_tree_height() || original_terrain() || !grove.breeze_page)return;
+    unsigned my=units.minimap.camera_y+row;
+    for(unsigned col=0;col<=view->cols;col++){
+        unsigned mx=units.minimap.camera_x+col;
+        int id=grove_tree_id(mx,my);
+        if(id<0)continue;
+        int x=176+32*col,y=16+32*row;
+        unsigned seed=hash(mx+my*MAP_SIDE_LIMIT)*0x9e3779b9u;
+        seed^=seed>>16;
+        int north=grove_tree_id(mx,my-1),west=grove_tree_id(mx-1,my);
+        unsigned edge=grove_edge(id);
+        if(north>=0 && west>=0 && grove_tree_id(mx-1,my-1)>=0){
+            int shape=(seed>>23)&3;
+            grove_crown(x-7+(seed>>5)%15,y+5+(seed>>21)%15,grove.breeze_page,shape,
+                        grove_phase(mx,my,seed>>8,0,0));
+        }
+        if(col<view->cols && north>=0){
+            unsigned side=(edge&grove_edge(north))&(OPEN_W|OPEN_E);
+            int shape=seed&3,slack=grove_slack[shape];
+            int dx=(int)((seed>>2)%(2*slack+1))-slack;
+            if(side)dx=(side&OPEN_W?1:-1)*(int)(1+(seed>>2)%6);
+            grove_crown(x+16+dx,y+6+(seed>>8)%16,side?grove.breeze_page:grove.fir_slot+1,shape,
+                        grove_phase(mx,my,seed,0,0));
+        }
+        if(row<view->rows && west>=0){
+            unsigned side=(edge&grove_edge(west))&(OPEN_N|OPEN_S);
+            int shape=(seed>>18)&3;
+            int dy=(seed>>20)%(33-grove_heights[shape+(side?4:0)]);
+            grove_crown(x-6+(seed>>12)%13,y+30-dy,side?grove.breeze_page:grove.fir_slot+1,shape,
+                        grove_phase(mx,my,seed>>16,0,0));
+        }
+    }
+}
+
 static void grove_draw(const TerrainView *view){
     glUniform1i(direct_scene.pass,4);
     for(unsigned row=0;row<view->rows;row++){
+        grove_join_row(view,row);
         for(int n=grove_order.first[row];n>0;n=grove_order.next[n-1])
             gameplay_draw_body(&units.draws[n-1],1);
         for(unsigned col=0;col<view->cols;col++){
@@ -280,7 +395,7 @@ static void grove_draw(const TerrainView *view){
             unsigned mx=units.minimap.camera_x+col,my=units.minimap.camera_y+row;
             FirImpact *hit=&grove.map[my][mx];
             int id=art_tile(view->ids[i]);
-            if(!grove_tile(id) || (view->dim[i]==16 && view->dark[i]==16)){
+            if(!grove_tile(id) || terrain_black(view->dim[i],view->dark[i])){
                 hit->active=0;
                 continue;
             }
@@ -303,13 +418,8 @@ static void grove_draw(const TerrainView *view){
             /* Explored trees keep the same wind phase through fog changes.
                The shader still dims and clips each pixel by visibility. */
             if(grove.breeze_page && (!pose || leafy_forest() || compact)){
-                /* Use the same rounded phase for the atlas cell and the shader
-                   so both cross pose boundaries on exactly the same frame. */
                 float phase=grove_phase(mx,my,seed,pose,age);
-                unsigned n=4*variant+(unsigned)phase-1;
-                glUniform4f(direct_scene.rect,x-24,y-45,48,64);
-                glUniform4f(direct_scene.atlas,48*(n%5),64*(n/5),compact?crown_slot+1:grove.breeze_page,-phase);
-                glDrawElements(GL_TRIANGLES,6,GL_UNSIGNED_SHORT,0);
+                grove_crown(x,y,compact?crown_slot+1:grove.breeze_page,variant,phase);
             }else grove_layer(p[FIR_FIRST+4*variant+pose],crown_slot,x,y);
             if(hit->active){
                 Placement snow=p[POWDER_FIRST+age*24/POWDER_MS];
@@ -318,4 +428,5 @@ static void grove_draw(const TerrainView *view){
             }
         }
     }
+    grove_join_row(view,view->rows);
 }

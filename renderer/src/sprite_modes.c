@@ -290,7 +290,7 @@ static void snapshot_minimap(MinimapView *map,const TerrainView *view){
     map->camera_y=word_at(combat_state+0xabef8);
     for(unsigned i=0;i<side*side;i++){
         unsigned tile=tiles[i]&0x7ff;
-        map->cells[i]=reveal || !dim[i]?tile:dark[i]?0:tile|0x8000;
+        snapshot_map_cell(map,i,tile,dim[i],dark[i],reveal);
     }
     map->side=side;
     snapshot_minimap_markers(map,reveal);
@@ -569,6 +569,7 @@ void sprite_units_snapshot(UnitBatch *dest){
         dest->minimap.camera_x=published.minimap.camera_x;
         dest->minimap.camera_y=published.minimap.camera_y;
         memcpy(dest->minimap.cells,published.minimap.cells,published.minimap.side*published.minimap.side*sizeof(*dest->minimap.cells));
+        memcpy(dest->minimap.fringe,published.minimap.fringe,published.minimap.side*published.minimap.side*sizeof(*dest->minimap.fringe));
     }
     dest->hud=published.hud;
     dest->hud.command_status=published_command_status;

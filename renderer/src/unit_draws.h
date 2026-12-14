@@ -17,6 +17,10 @@ typedef struct {
     unsigned char edges[16][128];
     int visibility_valid;
 } TerrainView;
+/* A terrain tile disappears only when both masks cover every pixel. */
+static inline int terrain_black(unsigned dim,unsigned dark){
+    return dim==16 && dark==16;
+}
 typedef struct { int frame, team, hp, mana, max_hp, draw_index, box_width, box_height; char name[64]; } SelectedUnit;
 typedef struct {
     char title[160];
@@ -39,8 +43,17 @@ typedef struct {
 typedef struct {
     unsigned side, camera_x, camera_y;
     unsigned short cells[MAP_SIDE_LIMIT*MAP_SIDE_LIMIT];
+    /* Partially exposed terrain omitted from the minimap. Keep its IDs
+       separate so markers, wildlife and the minimap retain their visibility
+       rules, including when a forest straddles the camera boundary. */
+    unsigned short fringe[MAP_SIDE_LIMIT*MAP_SIDE_LIMIT];
     unsigned char markers[MAP_SIDE_LIMIT*MAP_SIDE_LIMIT];
 } MinimapView;
+static inline void snapshot_map_cell(MinimapView *map,unsigned i,unsigned tile,
+                                     unsigned dim,unsigned dark,int reveal){
+    map->cells[i]=reveal || !dim?tile:dark?0:tile|0x8000;
+    map->fringe[i]=!map->cells[i] && dim<=16 && dark<=16 && !terrain_black(dim,dark)?tile:0;
+}
 typedef struct { unsigned match_generation; int valid, count, camera_x, camera_y; MinimapView minimap; GameplayHud hud; UnitDraw draws[UNIT_DRAW_LIMIT]; TerrainView terrain; } UnitBatch;
 enum { GAME_DIALOG_CONTROLS=96 };
 typedef struct { int x,y,w,h,type,flags,mana_bar,progress,activity_icon; struct { int frame,team,hp,max_hp; } passenger; char text[160]; } DialogControl;

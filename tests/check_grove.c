@@ -63,7 +63,7 @@ static void prepare_wildlife(void){
     scene.era=0;
     scene.look=LOOK_SUMMER;
     scene.tile_count=363;
-    scene.tile[86]=86;
+    scene.tile[86]=scene.tile[109]=86;
     scene.frame[86].poses=GROVE_POSES;
     MinimapView *m=&units.minimap;
     TerrainView *v=&units.terrain;
@@ -561,18 +561,178 @@ static void check_native_maps(const char *paths[]){
     printf("%d native harvest transitions verified across all custom views\n",checks);
 }
 
-static void check_short_canopy(void){
+static void check_understory(int look){
     prepare_wildlife();
+    scene.look=look;
+    scene.era=terrain_styles[look].art;
+    int summer=summer_art();
+    static Placement pages[15]={{0},{1},{2},{3},{4},{5},{6},{7},{8},{9}};
+    scene.tile[333]=333;
+    scene.frame[333]=(Frame){2,summer?15:10,summer?"forest_333":"iceland_333",pages};
+    Snowfield f={0};
+    TerrainView *v=&units.terrain;
+    v->cols=v->rows=2;
+    v->ids[3]=109+16;
+    direct_scene.rect=1;
+    direct_scene.atlas=2;
+    direct_scene.motion=8;
+    pages[8]=(Placement){8,128,192};
+    assert(field_prepare(&f) && f.understory==&pages[8]);
+    for(int fog=0;fog<=16;fog++){
+        v->dim[3]=fog;
+        draws=0;
+        field_understory(&f,v);
+        assert(draws==3 && first_x==208 && first_y==48);
+    }
+    v->dark[3]=16;
+    draws=0;
+    field_understory(&f,v);
+    assert(!draws);
+    v->dim[3]=v->dark[3]=0;
+    v->ids[3]=86+16;
+    draws=0;
+    field_understory(&f,v);
+    assert(draws==1); /* Only the shadow survives at an exposed corner. */
+    scene.tile[87]=86;
+    v->ids[3]=87+16;
+    draws=0;
+    field_understory(&f,v);
+    assert(draws==2); /* A straight edge gets one sapling and its shadow. */
+    v->ids[3]=110+16;
+    draws=0;
+    field_understory(&f,v);
+    assert(draws==1);
+    scene.look=summer?LOOK_SUMMER:LOOK_WINTER;
+    assert(field_prepare(&f) && !f.understory);
+    scene.look=look;
+    pages[8]=(Placement){8,0,0};
+    assert(field_prepare(&f) && !f.understory);
+    v->ids[3]=86+16;
+    draws=0;
+    field_understory(&f,v);
+    assert(draws==2);
+}
+
+static void check_short_joins(int look){
+    prepare_wildlife();
+    scene.look=look;
+    scene.era=terrain_styles[look].art;
+    MinimapView *m=&units.minimap;
+    TerrainView *v=&units.terrain;
+    direct_scene.rect=1;
+    direct_scene.atlas=2;
+    direct_scene.motion=8;
+    grove.fir_slot=1;
+    grove.breeze_page=3;
+    grove.clock=1234;
+    /* Place one adjacent tree east, then south, of the tree at (2,3). */
+    for(int south=0;south<=1;south++){
+        int neighbor=south?42:33,row=south?4:3;
+        m->cells[neighbor]=86+16;
+        draws=0;
+        grove_join_row(v,row);
+        assert(draws==1);
+        float x=first_x,y=first_y,wind=fir_phase;
+        int cell=fir_cell;
+        m->cells[neighbor]|=0x8000;
+        draws=0;
+        grove_join_row(v,row);
+        assert(draws==1 && first_x==x && first_y==y && fir_phase==wind && fir_cell==cell);
+
+        for(unsigned dim=0;dim<=16;dim++)for(unsigned dark=0;dark<=16;dark++){
+            snapshot_map_cell(m,neighbor,86+16,dim,dark,0);
+            unsigned tile=86+16;
+            assert(m->cells[neighbor]==(!dim?tile:dark?0:tile|0x8000));
+            draws=0;
+            grove_join_row(v,row);
+            if(dim==16 && dark==16)assert(!draws);
+            else assert(draws==1 && first_x==x && first_y==y && fir_phase==wind && fir_cell==cell);
+        }
+        snapshot_map_cell(m,neighbor,86+16,16,0,0);
+        /* Each half must still draw when the other half scrolls off screen. */
+        v->cols=v->rows=1;
+        for(int side=0;side<=1;side++){
+            m->camera_x=2+side*(1-south);
+            m->camera_y=3+side*south;
+            draws=0;
+            grove_join_row(v,0);
+            grove_join_row(v,1);
+            assert(draws==1 && first_x==x-32*m->camera_x && first_y==y-32*m->camera_y);
+            assert(fir_phase==wind && fir_cell==cell);
+        }
+        m->camera_x=m->camera_y=0;
+        v->cols=v->rows=10;
+        const unsigned short gaps[]={0,110+16,222+16};
+        for(unsigned i=0;i<sizeof(gaps)/sizeof(gaps[0]);i++){
+            m->cells[neighbor]=gaps[i];
+            draws=0;
+            grove_join_row(v,row);
+            assert(!draws);
+        }
+    }
+    /* Four edges and a shared center. An unknown corner leaves two edges. */
+    m->cells[33]=m->cells[42]=m->cells[43]=86+16;
+    draws=0;
+    grove_join_row(v,3);
+    grove_join_row(v,4);
+    assert(draws==5);
+    snapshot_map_cell(m,32,86+16,6,6,0);
+    draws=0;
+    grove_join_row(v,3);
+    grove_join_row(v,4);
+    assert(draws==5);
+    snapshot_map_cell(m,32,86+16,16,16,0);
+    draws=0;
+    grove_join_row(v,3);
+    grove_join_row(v,4);
+    assert(draws==2);
+    scene.look=look==LOOK_SUMMER_SHORT?LOOK_SUMMER:LOOK_WINTER;
+    draws=0;
+    grove_join_row(v,4);
+    scene.look=LOOK_ORIGINAL;
+    grove_join_row(v,4);
+    assert(!draws);
+}
+
+static void check_short_contours(int look){
+    prepare_wildlife();
+    scene.look=look;
+    MinimapView *m=&units.minimap;
+    const int corners[]={88,91,86,94};
+    for(int era=0;era<MAP_BASES;era++){
+        scene.era=era;
+        for(int n=0;n<4;n++){
+            units.match_generation++;
+            int x,y,tx,ty,id=corners[n];
+            scene.tile[id]=86;
+            snapshot_map_cell(m,32,id+16,5,5,0);
+            unsigned seed=grove_anchor(2,3,&x,&y);
+            assert(grove_pair(seed));
+            assert(x==80+((n&1)?-6:6));
+            assert(y==96+((n&2)?grove_heights[4+((seed>>8)&3)]-2:30));
+            snapshot_map_cell(m,32,id+16,0,0,0);
+            assert(grove_anchor(2,3,&tx,&ty)==seed && tx==x && ty==y);
+            /* A neighbor was felled. The surviving tree has a new tile ID. */
+            snapshot_map_cell(m,32,109+16,0,0,0);
+            assert(grove_anchor(2,3,&tx,&ty)==seed && tx==x && ty==y);
+        }
+    }
+}
+
+static void check_short_canopy(int look){
+    prepare_wildlife();
+    units.match_generation=look;
     MinimapView *m=&units.minimap;
     m->side=MAP_SIDE_LIMIT;
-    for(int i=0;i<MAP_SIDE_LIMIT*MAP_SIDE_LIMIT;i++)m->cells[i]=86+16;
-    scene.look=LOOK_SUMMER_SHORT;
+    for(int i=0;i<MAP_SIDE_LIMIT*MAP_SIDE_LIMIT;i++)m->cells[i]=109+16;
+    scene.look=look;
+    scene.era=terrain_styles[look].art;
     int pairs=0,overlap=0,layouts[8]={0};
     for(int y=0;y<MAP_SIDE_LIMIT;y++)for(int x=0;x<MAP_SIDE_LIMIT;x++){
         int cx,cy,tx,ty;
         unsigned seed=grove_anchor(x,y,&cx,&cy);
         int pair=grove_pair(seed),shape=((seed>>8)&3)+4*pair;
-        int heights[]={32,29,30,27,26,27,25,27};
+        int heights[]={32,29,30,27,23,24,23,25};
         layouts[shape]++;
         pairs+=pair;
         assert(cx/32==x && cy+2<=32*(y+1) && cy+2-heights[shape]>=32*y);
@@ -580,18 +740,47 @@ static void check_short_canopy(void){
         assert(p.x/32==x && (p.y+perch_height())/32==y);
         if(x>0 && x<MAP_SIDE_LIMIT-1 && abs(cx-32*x-16)>3){
             int j=y*MAP_SIDE_LIMIT+x+(cx>32*x+16?1:-1);
-            m->cells[j]=0x8000|(86+16);
-            assert(grove_anchor(x,y,&tx,&ty)==seed && abs(tx-32*x-16)<=3 && ty==cy);
-            m->cells[j]=222+16;
-            int ax,ay;
-            assert(grove_anchor(x,y,&ax,&ay)==seed && ax==tx && ay==ty);
-            m->cells[j]=86+16;
+            snapshot_map_cell(m,j,109+16,6,6,0);
+            assert(grove_anchor(x,y,&tx,&ty)==seed && tx==cx && ty==cy);
+            snapshot_map_cell(m,j,109+16,16,0,0);
+            assert(grove_anchor(x,y,&tx,&ty)==seed && tx==cx && ty==cy);
+            m->cells[j]=109+16;
+            assert(grove_anchor(x,y,&tx,&ty)==seed && tx==cx && ty==cy);
+            /* Unknown terrain and clearings still constrain the outer edge. */
+            const unsigned short edge[]={222+16,0x8000|(222+16)};
+            for(unsigned i=0;i<sizeof(edge)/sizeof(edge[0]);i++){
+                m->cells[j]=edge[i];
+                assert(grove_anchor(x,y,&tx,&ty)==seed && abs(tx-32*x-16)<=3 && ty==cy);
+            }
+            m->cells[j]=109+16;
             overlap++;
         }
     }
     for(int i=0;i<8;i++)assert(layouts[i]>0);
     assert(pairs>3500 && pairs<4500 && overlap>5000);
-    printf("Short canopy uses eight layouts including %d pairs across 16384 tiles. Boundaries, perches and interior offsets passed.\n",pairs);
+    /* A crown can be partly drawn while its neighbor is still black.
+       Reveal the neighbor, lose sight, then return to the same tree. */
+    units.match_generation++;
+    for(int y=0;y<MAP_SIDE_LIMIT;y++)for(int x=1;x<MAP_SIDE_LIMIT-1;x++){
+        int j=y*MAP_SIDE_LIMIT+x,cx,cy,tx,ty;
+        m->cells[j-1]=m->cells[j+1]=0;
+        unsigned seed=grove_anchor(x,y,&cx,&cy);
+        assert(abs(cx-32*x-16)<=3);
+        const unsigned short reveal[]={109+16,0x8000|(109+16),109+16};
+        for(unsigned i=0;i<sizeof(reveal)/sizeof(reveal[0]);i++){
+            m->cells[j-1]=m->cells[j+1]=reveal[i];
+            assert(grove_anchor(x,y,&tx,&ty)==seed && tx==cx && ty==cy);
+        }
+    }
+    /* A fresh match with a fully known forest gets its wide spacing back. */
+    units.match_generation++;
+    for(int y=0;y<MAP_SIDE_LIMIT;y++)for(int x=1;x<MAP_SIDE_LIMIT-1;x++){
+        int cx,cy;
+        grove_anchor(x,y,&cx,&cy);
+        if(abs(cx-32*x-16)>3)overlap--;
+    }
+    assert(overlap==0);
+    printf("%s uses eight layouts including %d pairs across 16384 tiles. Boundaries, perches and fog stability passed.\n",terrain_styles[look].name,pairs);
 }
 
 static void check_placement_guide(void){
@@ -774,5 +963,11 @@ int main(int argc,char **argv){
     check_summer_motion();
     check_wildlife();
     check_animal_motion();
-    check_short_canopy();
+    for(int look=1;look<LOOK_COUNT;look++)
+        if(uses_native_height(terrain_styles[look].tree_height)){
+            check_short_contours(look);
+            check_short_canopy(look);
+            check_understory(look);
+            check_short_joins(look);
+        }
 }
