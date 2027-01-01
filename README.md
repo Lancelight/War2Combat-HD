@@ -7,9 +7,9 @@ This graphics mod adds Classic and Remastered modes to the Game Menu in Warcraft
 | Version | Release and downloads | Update an existing installation |
 | --- | --- | --- |
 | Stable 1.x | [Latest stable release](https://github.com/Lancelight/War2Combat-HD/releases/latest) | [Update.exe](https://github.com/Lancelight/War2Combat-HD/releases/latest/download/Update.exe) |
-| Beta 2.x | [Latest beta (2.1.0)](https://github.com/Lancelight/War2Combat-HD/releases/tag/v2.1.0) | [Update2.exe](https://github.com/Lancelight/War2Combat-HD/releases/download/v2.1.0/Update2.exe) |
+| Beta 2.0 | [Latest beta (2.0.4)](https://github.com/Lancelight/War2Combat-HD/releases/tag/v2.0.4) | [Update2.exe](https://github.com/Lancelight/War2Combat-HD/releases/download/v2.0.4/Update2.exe) |
 
-### Try the 2.1.0 beta
+### Try the 2.0 beta
 
 The beta adds seasonal scenery on every map, shorter trees for precise building placement, and separate scenery choices for playing and observing. Open the Game Menu in Remastered and press **W** to cycle through the options.
 
@@ -21,15 +21,11 @@ Select either screenshot to see the full view.
 
 **First install**
 
-Download the [full English beta ZIP](https://github.com/Lancelight/War2Combat-HD/releases/download/v2.1.0/War2Combat-2.1.0-Full-English.zip) and extract it into a new folder. To upgrade an existing 1.x installation, close the game and run [Combat Setup](https://github.com/Lancelight/War2Combat-HD/releases/download/v2.1.0/War2Combat-2.1.0-Setup.exe) in its folder, or extract the full ZIP over it. The stable updater stays on 1.x.
+Download the [full English beta ZIP](https://github.com/Lancelight/War2Combat-HD/releases/download/v2.0.4/War2Combat-2.0.4-Full-English.zip) and extract it into a new folder. Keep your stable installation separate.
 
 **Existing beta**
 
-Close Warcraft II and run **Update2.exe** beside `Warcraft II BNE.exe` in your beta folder. It uses that folder automatically. If the updater is missing, download it from the table above. Close the old updater window when the installation finishes.
-
-**Warcraft II Remastered**
-
-Use [Remastered Setup](https://github.com/Lancelight/War2Combat-HD/releases/download/v2.1.0/Warcraft2-Remastered-2.1.0-Setup.exe) for build 1.0.2.3117 to play with War2Combat users.
+Close Warcraft II and run **Update2.exe** beside `Warcraft II BNE.exe` in your beta folder. It uses that folder automatically. If you run it from Downloads, select your beta folder when prompted.
 
 ## Stable 1.x
 
