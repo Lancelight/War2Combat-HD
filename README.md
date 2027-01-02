@@ -7,11 +7,11 @@ This graphics mod adds Classic and Remastered modes to the Game Menu in Warcraft
 | Version | Release and downloads | Update an existing installation |
 | --- | --- | --- |
 | Stable 1.x | [Latest stable release](https://github.com/Lancelight/War2Combat-HD/releases/latest) | [Update.exe](https://github.com/Lancelight/War2Combat-HD/releases/latest/download/Update.exe) |
-| Beta 2.0 | [Latest beta (2.0.4)](https://github.com/Lancelight/War2Combat-HD/releases/tag/v2.0.4) | [Update2.exe](https://github.com/Lancelight/War2Combat-HD/releases/download/v2.0.4/Update2.exe) |
+| Beta 2.x | [Latest beta (2.1.1)](https://github.com/Lancelight/War2Combat-HD/releases/tag/v2.1.1) | [Update2.exe](https://github.com/Lancelight/War2Combat-HD/releases/download/v2.1.1/Update2.exe) |
 
-### Try the 2.0 beta
+### Try the 2.1.1 beta
 
-The beta adds seasonal scenery on every map, shorter trees for precise building placement, and separate scenery choices for playing and observing. Open the Game Menu in Remastered and press **W** to cycle through the options.
+War2Combat and Warcraft II Remastered players can host and join crossplay matches from their usual game lists. Both players need the client for their edition. In Combat, press **F9** in menus or the HD lobby to choose scenery, adjust weather and match alerts, or search local maps.
 
 | Summer | Winter |
 | :---: | :---: |
@@ -19,13 +19,17 @@ The beta adds seasonal scenery on every map, shorter trees for precise building 
 
 Select either screenshot to see the full view.
 
-**First install**
+**First War2Combat install**
 
-Download the [full English beta ZIP](https://github.com/Lancelight/War2Combat-HD/releases/download/v2.0.4/War2Combat-2.0.4-Full-English.zip) and extract it into a new folder. Keep your stable installation separate.
+Use [Full Setup](https://github.com/Lancelight/War2Combat-HD/releases/download/v2.1.1/War2Combat-2.1.1-Full-Setup.exe) or extract the [full English beta ZIP](https://github.com/Lancelight/War2Combat-HD/releases/download/v2.1.1/War2Combat-2.1.1-Full-English.zip) into a new folder. Keep your stable installation separate.
 
-**Existing beta**
+**Existing War2Combat install**
 
-Close Warcraft II and run **Update2.exe** beside `Warcraft II BNE.exe` in your beta folder. It uses that folder automatically. If you run it from Downloads, select your beta folder when prompted.
+Close the game and run **Update2.exe** from your 2.x folder. To convert an existing 1.x installation to the beta, run [Combat Setup](https://github.com/Lancelight/War2Combat-HD/releases/download/v2.1.1/War2Combat-2.1.1-Setup.exe) and select that folder.
+
+**Warcraft II Remastered**
+
+Close the game and use [Remastered Setup](https://github.com/Lancelight/War2Combat-HD/releases/download/v2.1.1/Warcraft2-Remastered-2.1.1-Setup.exe) for your Battle.net installation. Launch through Battle.net as usual.
 
 ## Stable 1.x
 
