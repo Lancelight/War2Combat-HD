@@ -1,3 +1,8 @@
-2.0.4
-War2Combat Remaster 2.0.4 Beta
-Summer Short and Winter Short now have smoother diagonal treelines and riverbanks. Foliage between visible trees stays in place as fog clears.
+2.1.1
+War2Combat Remastered 2.1.1 Public Beta
+War2Combat and Warcraft II Remastered can host and join crossplay games from their usual game lists. Install the client for your edition.
+The game checks for news at the main menu. It no longer carries or extracts an updater. Choose whether to open the separate updater to review the changes.
+Open Combat Options with F9 in menus and the HD lobby. Choose six landscapes and their Short versions, adjust weather and match alerts, search local maps and review messages.
+Warcraft II Remastered and War2Combat share a release. Choose Setup or the ZIP for your game. Each installation has its own Update.exe and updates only its own folder.
+Review the changes and choose Update now or Later. You can run Update.exe manually at any time with the game closed.
+Upgrade Combat 1.x with Setup or the full ZIP. Combat 2.x also supports Update2.exe for updates and repairs.
